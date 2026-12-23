@@ -4,6 +4,8 @@
 
 Basically, it connect to [centreon](https://www.centreon.com/en/) server using an autologin link or a username/password to download the HostGroup/ServiceGroup CSV file from a specifc period of time. After this, it process the CSV file and generate the PDF with charts, resume and details table. Optional, you can add a Cover Page and sent the PDF Report by email too.
 
+The autologin link is the recommended way to log in. A username/password uses the Centreon login API (Centreon 21.10 and later); for older versions set `allow_legacy_login = true`, which sends the password in the URL.
+
 # Tutorial
 [Eric Coquard](https://www.sugarbug.fr/) wrote a great tutorial (*in French*) showing how to configure and use centreon_report_to_pdf [here](https://www.sugarbug.fr/atelier/techniques/ihmweb/centreon/centreon-report-to-pdf/). Thanks man !!! :-D
 

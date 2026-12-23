@@ -515,7 +515,12 @@ def login_to_centreon(session):
     # Only a missing API (404, or the 200 HTML fallback page) means an old Centreon;
     # other errors stop here so the password is not resent in a URL
     if response.status_code == 404 or (response.status_code == 200 and payload is None):
-        # Older Centreon versions don't have the API and log in with a GET on index.php
+        # The old GET login puts the password in the URL (and in access logs), so it's opt-in
+        if not config.getboolean('CENTREON_SERVER', 'allow_legacy_login', fallback=False):
+            print("ERROR: The Centreon login API was not found. Use 'autologin_url', or set "
+                  "'allow_legacy_login = true' for Centreon older than 21.10 (sends the password in the URL).",
+                  file=sys.stderr)
+            sys.exit(1)
         session.get(server + '/index.php', timeout=REQUEST_TIMEOUT,
                     params={'useralias': user, 'password': passwd, 'submitLogin': 'Connect'}).raise_for_status()
     else:
@@ -576,8 +581,14 @@ def download_csv(url_csv):
         print('ERROR: Host Group o Service Group ID not found on Centreon server.', file=sys.stderr)
         sys.exit(1)
     elif csv_download.status_code == 200 and 'Bad Session' not in (csv_download.text):
-        with open(GlobalVars.csv_download_filepath, 'wb') as csv_file:
-            csv_file.write(csv_download.content)
+        # Don't follow symlinks and keep the file private: the path may be in a shared folder like /tmp
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+        try:
+            with os.fdopen(os.open(GlobalVars.csv_download_filepath, flags, 0o600), 'wb') as csv_file:
+                csv_file.write(csv_download.content)
+        except OSError as e:
+            print(f"ERROR: Can't write the CSV file {GlobalVars.csv_download_filepath}: {e}", file=sys.stderr)
+            sys.exit(1)
 
     else:
         print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
