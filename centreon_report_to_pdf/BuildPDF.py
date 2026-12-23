@@ -724,7 +724,11 @@ def build_report():
         download_csv(url)
 
         # Process the CSV and put the content of this doc in the story
-        all_contents.extend(prepare_report())
+        # A CSV with missing columns or sections fails here, so give a clear error instead of a traceback
+        try:
+            all_contents.extend(prepare_report())
+        except (ValueError, KeyError, IndexError, pd.errors.ParserError) as e:
+            fail(f"Can't read the CSV sent by Centreon ({type(e).__name__}: {e}).")
 
     # Build the Document. Finally !!! :D
     doc.build(all_contents)

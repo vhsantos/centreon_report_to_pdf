@@ -211,7 +211,7 @@ def prepare_pdf_output_file(pdf_output_file_path):
 def check_mail_syntax(email):
     """Simples function for validating an Email address"""
     # Simple check: allows + tags and long TLDs like .info or .company
-    regex = r'^[\w+-]+(\.[\w+-]+)*@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}$'
+    regex = r'^[\w+-]+(\.[\w+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$'
     return re.search(regex, email) is not None
 
 
@@ -593,7 +593,10 @@ def get_command_line_args():
         with open(config_file_path, encoding='utf-8') as config_file:
             config.read_file(config_file)
     except (OSError, UnicodeDecodeError, configparser.Error) as e:
-        fail(f"Can't read the configuration file '{config_file_path}': {e}")
+        # Only the error type and line: the parser message can quote a line holding the token
+        line = getattr(e, 'lineno', None)
+        fail(f"Can't read the configuration file '{config_file_path}': {type(e).__name__}"
+             + (f" at line {line}" if line else "") + ".")
 
     # Set some global variables from configuration file to GlobalVars.
     GlobalVars.server_url = get_server_url_from_config()
