@@ -23,6 +23,9 @@ REQUEST_TIMEOUT = 60
 # Reused for every CSV so we only log in once
 centreon_session = None
 
+# Temporary files to remove at exit or on SIGTERM
+temp_files = set()
+
 config_file_path = 'config.ini'
 
 
@@ -321,8 +324,27 @@ def find_email_body_file(body_file):
 ########################################
 ########################################
 # Get the csv_download_filepath from configuration file.
+def remove_temp_files():
+    """Remove the temporary CSV files that are still on disk."""
+    for path in list(temp_files):
+        if os.path.exists(path):
+            os.remove(path)
+        temp_files.discard(path)
+
+
+# atexit doesn't run on SIGTERM: clean up, then die from the signal so no except can swallow it
+def on_sigterm(signum, frame):
+    remove_temp_files()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
 def get_csv_download_path_from_config():
     """Return the CSV path from the config, or a private temporary file removed at exit."""
+    # Staging files are written for configured paths too, so always clean up
+    atexit.register(remove_temp_files)
+    signal.signal(signal.SIGTERM, on_sigterm)
+
     csv_path = config.get('REPORT', 'csv_download_filepath', fallback='')
     if csv_path:
         return csv_path
@@ -330,18 +352,7 @@ def get_csv_download_path_from_config():
     # A fixed name in /tmp could be read or replaced by other users
     fd, csv_path = tempfile.mkstemp(prefix='centreon_', suffix='.csv')
     os.close(fd)
-    def remove_csv():
-        if os.path.exists(csv_path):
-            os.remove(csv_path)
-
-    # atexit doesn't run on SIGTERM: clean up, then die from the signal so no except can swallow it
-    def on_sigterm(signum, frame):
-        remove_csv()
-        signal.signal(signum, signal.SIG_DFL)
-        os.kill(os.getpid(), signum)
-
-    atexit.register(remove_csv)
-    signal.signal(signal.SIGTERM, on_sigterm)
+    temp_files.add(csv_path)
     return csv_path
 
 
@@ -598,9 +609,11 @@ def download_csv(url_csv):
         tmp_path = None
         try:
             fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(csv_path)), suffix='.csv')
+            temp_files.add(tmp_path)
             with os.fdopen(fd, 'wb') as csv_file:
                 csv_file.write(csv_download.content)
             os.replace(tmp_path, csv_path)
+            temp_files.discard(tmp_path)
             tmp_path = None
         except OSError as e:
             print(f"ERROR: Can't write the CSV file {csv_path}: {e}", file=sys.stderr)
@@ -608,6 +621,7 @@ def download_csv(url_csv):
         finally:
             if tmp_path and os.path.exists(tmp_path):
                 os.remove(tmp_path)
+                temp_files.discard(tmp_path)
 
     else:
         print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
