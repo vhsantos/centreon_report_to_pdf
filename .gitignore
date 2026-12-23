@@ -151,3 +151,6 @@ dmypy.json
 .pyre/
 
 .vscode/launch.json
+
+# Local env (secrets)
+.envrc

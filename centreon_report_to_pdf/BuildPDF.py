@@ -361,7 +361,8 @@ def build_table_info():
 
     # Get the days between start and and
     dates_diff = data_df[' End date'] - data_df['Begin date']
-    days_total = int(dates_diff.dt.days)
+    # Rounded so a month with a DST change still counts its full days
+    days_total = round(dates_diff.iloc[0].total_seconds() / 86400)
 
     # Format dates
     date_begin = data_df['Begin date'].dt.strftime('%d/%b/%Y - %H:%M:%S')
@@ -446,15 +447,14 @@ def build_table_details():
         subhead = [['', '', '%', 'Alert', '%', 'Alert',
                     '%', 'Alert', '%', 'Alert', 'Downtimes', '%']]
 
-        for index, row in data_df.iterrows():
-            data_df.loc[index, 'Host'] = Paragraph(
-                str(row['Host']), styleNormal)
-            data_df.loc[index, 'Service'] = Paragraph(
-                str(row['Service']), styleNormal)
+        # Paragraphs let long host/service names wrap; added to the rows since pandas string columns can't hold them
+        rows = data_df.values.tolist()
+        for row in rows:
+            row[0] = Paragraph(str(row[0]), styleNormal)
+            row[1] = Paragraph(str(row[1]), styleNormal)
 
         # Conact the header + sub_header and data to list
-        data_list = [data_df.columns.values.tolist()] + list(subhead) + \
-            data_df.values.tolist()
+        data_list = [data_df.columns.values.tolist()] + list(subhead) + rows
 
         # Get the value of the column size for the host and service
         if GlobalVars.column_size_host == 'auto' or GlobalVars.column_size_service == 'auto':

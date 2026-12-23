@@ -9,7 +9,7 @@ Basically, it connect to [centreon](https://www.centreon.com/en/) server using a
 
 # Installation
 
-**centreon_report_to_pdf** have been test on Debian and Ubuntu (lasted versions), but it should work in any environment with  [python](https://www.python.org/) v3.5+ and some dependencies.
+**centreon_report_to_pdf** have been test on Debian and Ubuntu (lasted versions), but it should work in any environment with [python](https://www.python.org/) v3.11+ and some dependencies. It runs from any machine that can reach the centreon web interface (it doesn't need to run on the centreon server).
 
 * Clone this repository:
 ```
@@ -18,7 +18,7 @@ git clone https://github.com/vhsantos/centreon_report_to_pdf.git
 
 * Install the dependencies:
 ```
-cd centreon_report_to_pdf
+cd centreon_report_to_pdf/centreon_report_to_pdf
 pip install -r requirements.txt
 ```
 

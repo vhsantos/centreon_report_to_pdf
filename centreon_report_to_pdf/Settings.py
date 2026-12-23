@@ -301,7 +301,7 @@ def check_mail_syntax(email):
     """Simples function for validating an Email address"""
 
     # Make a regular expression  for validating an Email
-    regex = '^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$'
+    regex = r'^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$'
 
     # pass the regualar expression and the string in search() method
     if (re.search(regex, email)):
@@ -509,7 +509,8 @@ def download_csv(url_csv):
         csv_path = GlobalVars.csv_download_filepath
 
         # Write CSV to file
-        open(csv_path, 'wb').write(csv_download.content)
+        with open(csv_path, 'wb') as csv_file:
+            csv_file.write(csv_download.content)
 
     else:
         print("Can't authenticate on centreon server.")
