@@ -568,6 +568,8 @@ def get_centreon_session():
 ########################################
 def download_csv(url_csv):
     global centreon_session
+    # Only a session reused from an earlier download can have expired
+    had_session = centreon_session is not None
     for attempt in (1, 2):
         try:
             csv_download = get_centreon_session().get(url_csv, timeout=REQUEST_TIMEOUT)
@@ -580,7 +582,7 @@ def download_csv(url_csv):
             sys.exit(1)
 
         # The reused session may have expired: log in again once
-        if attempt == 1 and 'Bad Session' in csv_download.text:
+        if attempt == 1 and had_session and 'Bad Session' in csv_download.text:
             centreon_session = None
             continue
         break
@@ -590,18 +592,22 @@ def download_csv(url_csv):
         print('ERROR: Host Group o Service Group ID not found on Centreon server.', file=sys.stderr)
         sys.exit(1)
     elif csv_download.status_code == 200 and 'Bad Session' not in (csv_download.text):
-        # Don't follow symlinks and keep the file private: the path may be in a shared folder like /tmp
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+        # Write a new private file next to the target and rename it into place: a symlink, hard link
+        # or FIFO planted at the path (e.g. in /tmp) is replaced, never followed or truncated
+        csv_path = GlobalVars.csv_download_filepath
+        tmp_path = None
         try:
-            fd = os.open(GlobalVars.csv_download_filepath, flags, 0o600)
-            # The mode above only applies to new files, so fix an existing one too
-            if hasattr(os, 'fchmod'):
-                os.fchmod(fd, 0o600)
+            fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(csv_path)), suffix='.csv')
             with os.fdopen(fd, 'wb') as csv_file:
                 csv_file.write(csv_download.content)
+            os.replace(tmp_path, csv_path)
+            tmp_path = None
         except OSError as e:
-            print(f"ERROR: Can't write the CSV file {GlobalVars.csv_download_filepath}: {e}", file=sys.stderr)
+            print(f"ERROR: Can't write the CSV file {csv_path}: {e}", file=sys.stderr)
             sys.exit(1)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
     else:
         print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
