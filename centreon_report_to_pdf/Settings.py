@@ -1,6 +1,7 @@
 import argparse
 import atexit
 import configparser
+import csv
 import datetime
 import os
 import re
@@ -466,6 +467,8 @@ def get_centreon_session():
     proxy_auth = unquote_value(get_text('CENTREON_SERVER', 'proxy_auth'))
 
     if proxy_host and proxy_port:
+        if not proxy_port.isdigit():
+            fail(f"proxy_port in [CENTREON_SERVER] must be a number, not '{proxy_port}'.")
         credentials = ''
         if proxy_auth not in ('', ':'):
             proxy_user, _, proxy_pass = proxy_auth.partition(':')
@@ -518,10 +521,11 @@ def download_csv(url_csv):
     if lines and lines[0].strip() == 'Bad Session':
         fail("Can't authenticate on the Centreon server (check the autologin token or user/password).")
 
-    # A real export starts with the report type, then the group name on line 2
-    if len(lines) < 2 or lines[0].split(';')[0].strip() not in ('Hostgroup', 'ServiceGroup'):
+    # A real export starts with the report type, then the group name on line 2 (csv handles any quoting)
+    first_fields = [(row[0].strip() if row else '') for row in csv.reader(lines[:2], delimiter=';')]
+    if len(first_fields) < 2 or first_fields[0] not in ('Hostgroup', 'ServiceGroup'):
         fail(f"Centreon didn't send a report CSV for {group} (got: {lines[0][:60] if lines else 'empty answer'!r}).")
-    if lines[1].split(';')[0].strip() == 'undefined':
+    if first_fields[1] == 'undefined':
         fail(f"{group} not found on the Centreon server.")
 
     # Our own mkstemp file, so it can be written directly
@@ -640,6 +644,8 @@ def get_command_line_args():
 
     # Email configuration
     GlobalVars.send_pdf_by_email = get_bool('SMTP', 'send_pdf_by_email', False)
+    if args.email_to and GlobalVars.send_pdf_by_email is False:
+        print("WARNING: --email_to is ignored because send_pdf_by_email is false in [SMTP].", file=sys.stderr)
     if GlobalVars.send_pdf_by_email is True:
         get_smtp_parameters_from_config()
 
