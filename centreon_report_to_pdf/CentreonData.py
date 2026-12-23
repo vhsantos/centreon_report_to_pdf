@@ -1,4 +1,5 @@
 import pandas as pd
+import sys
 import GlobalVars
 
 # Function to get the two first lines from centreon CSV
@@ -199,6 +200,13 @@ def get_centreon_report_type():
 
     # Get the content of first field on CSV
     GlobalVars.report_type = data_df.columns[0]
+
+    # Dates off midnight mean our window doesn't match Centreon's daily rows
+    period_dates = [data_df[col][0] for col in data_df.columns[1:3]]
+    if any(hasattr(d, 'hour') and (d.hour, d.minute, d.second) != (0, 0, 0) for d in period_dates):
+        print(f"WARNING: Centreon reports the period as {period_dates[0]} - {period_dates[1]}, not midnight. "
+              "Set 'Timezone' in [CENTREON_SERVER] to the Centreon server timezone, "
+              "otherwise days are shown as Undetermined.", file=sys.stderr)
 
     # Get the report type
     if GlobalVars.report_type == 'ServiceGroup':
