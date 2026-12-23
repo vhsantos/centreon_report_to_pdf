@@ -7,8 +7,11 @@ import requests
 import sys
 from datetime import datetime as dt
 from dateutil.parser import parse
-import pytz
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import GlobalVars
+
+VALID_PERIODS = ['yesterday', 'this_week', 'last_week', 'this_month',
+                 'last_month', 'this_year', 'last_year', 'custom']
 
 
 ########################################
@@ -67,32 +70,6 @@ def get_period_from_config():
         pass
 
     return period
-
-
-########################################
-########################################
-# Get the Custom Period start and end from configuration file.
-def get_custom_periods_from_config():
-    """Get the Custom Period start and end from configuration file."""
-    try:
-        # Get the custom dates from configuration file.
-        custom_period_start = config.get('REPORT', 'custom_period_start')
-        custom_period_end = config.get('REPORT', 'custom_period_end')
-
-        # check if the dates are valid.
-        try:
-            custom_period_start = parse(custom_period_start)
-            custom_period_end = parse(custom_period_end)
-
-        except:
-            print("ERROR: Invalid custom period dates.")
-            sys.exit()
-
-    except configparser.NoOptionError:
-        print("ERROR: Period_Start or Period_End invalid(s)")
-        sys.exit()
-
-    return custom_period_start,  custom_period_end
 
 
 ########################################
@@ -328,70 +305,103 @@ def get_csv_download_path_from_config():
 
 ########################################
 ########################################
+# Get the Centreon server timezone from configuration file.
+def get_server_timezone():
+    """Get the Centreon server timezone from configuration file."""
+    # A bare 'Timezone' line gives None (allow_no_value)
+    tz_name = (config.get('CENTREON_SERVER', 'Timezone', fallback='') or '').strip()
+
+    if tz_name == '':
+        print("WARNING: 'Timezone' is not set in [CENTREON_SERVER], using UTC. "
+              "If the Centreon server uses another timezone, days will show as Undetermined.",
+              file=sys.stderr)
+        tz_name = 'UTC'
+
+    # Old configs use "utc", but zone names are case sensitive
+    if tz_name.upper() == 'UTC':
+        tz_name = 'UTC'
+
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        print(f"ERROR: Invalid Timezone '{tz_name}'. Use a name like 'Europe/Paris' or 'America/Santiago'.",
+              file=sys.stderr)
+        sys.exit(1)
+
+
+########################################
+########################################
 # Function to get the period from configuration file and convert dates to timestamps.
 def convert_periodo_to_timestamp():
-    """Function to get the period from configuration file and convert dates to timestamps."""
-
-    # Get the values of periods from GlobalVars.
+    """Return the report period as (start, end) timestamps at midnight in the server timezone."""
+    server_timezone = get_server_timezone()
     period = GlobalVars.period
-    custom_period_start = GlobalVars.custom_period_start
-    custom_period_end = GlobalVars.custom_period_end
 
-    server_timezone = config.get('CENTREON_SERVER', 'Timezone', fallback='utc')
-    try:
-        server_timezone = pytz.timezone(server_timezone)
-    except Exception as e:
-        print(f'Error trying to setup the timezone {server_timezone}: {e}')
+    # Centreon stores one row per day from midnight to midnight in its own timezone,
+    # so the dates must be worked out in that timezone too
+    today = dt.now(server_timezone).date()
 
-    # Get the actual date/time.
-    now = dt.now()
-
-    # select the start and end dates from period.
     if period == "yesterday":
-        start_date = now - datetime.timedelta(days=1)
-        end_date = now
+        start_date = today - datetime.timedelta(days=1)
+        end_date = today
 
     elif period == "this_week":
-        start_date = now - datetime.timedelta(days=now.weekday())
-        end_date = now
+        start_date = today - datetime.timedelta(days=today.weekday())
+        end_date = today
 
     elif period == "last_week":
-        start_date = now - datetime.timedelta(days=now.weekday(),  weeks=1)
-        end_date = now - datetime.timedelta(days=now.weekday())
+        end_date = today - datetime.timedelta(days=today.weekday())
+        start_date = end_date - datetime.timedelta(weeks=1)
 
     elif period == "this_month":
-        start_date = now.replace(day=1)
-        end_date = now
+        start_date = today.replace(day=1)
+        end_date = today
 
     elif period == "last_month":
-        last_mont_last_day = now.replace(day=1) - datetime.timedelta(days=1)
-        start_date = last_mont_last_day .replace(day=1)
-        end_date = now.replace(day=1)
+        end_date = today.replace(day=1)
+        start_date = (end_date - datetime.timedelta(days=1)).replace(day=1)
 
     elif period == "this_year":
-        start_date = now.replace(day=1, month=1)
-        end_date = now
+        start_date = today.replace(month=1, day=1)
+        end_date = today
 
     elif period == "last_year":
-        last_year_last_day = now.replace(
-            day=1,  month=1) - datetime.timedelta(days=1)
-        start_date = last_year_last_day.replace(day=1,  month=1)
-        end_date = now.replace(day=1, month=1)
+        end_date = today.replace(month=1, day=1)
+        start_date = end_date.replace(year=end_date.year - 1)
 
     elif period == "custom":
-        start_date = custom_period_start
-        end_date = custom_period_end
+        # The time of day is ignored: the end date itself is not included
+        start_date = GlobalVars.custom_period_start.date()
+        end_date = GlobalVars.custom_period_end.date()
 
-    start_date = start_date.astimezone(server_timezone)
-    end_date = end_date.astimezone(server_timezone)
+    else:
+        print(f"ERROR: Invalid period '{period}'. Valid values: {', '.join(VALID_PERIODS)}",
+              file=sys.stderr)
+        sys.exit(1)
 
-    # Convert dates to integer/timestamps
-    start_date = int(start_date.replace(hour=0, minute=0,
-                     second=0, microsecond=0).timestamp())
-    end_date = int(end_date.replace(hour=0, minute=0,
-                   second=0, microsecond=0).timestamp())
+    if start_date >= end_date:
+        print(f"ERROR: The period '{period}' is empty ({start_date} to {end_date}). "
+              "Only full days can be reported, so 'this_*' periods don't work on their first day.",
+              file=sys.stderr)
+        sys.exit(1)
 
-    return (start_date,  end_date)
+    # Building the datetime with tzinfo picks the right offset for that day, DST included
+    def midnight_timestamp(day):
+        return int(dt(day.year, day.month, day.day, tzinfo=server_timezone).timestamp())
+
+    start_ts, end_ts = midnight_timestamp(start_date), midnight_timestamp(end_date)
+
+    # A zone can skip a whole day (Pacific/Apia, 2011-12-30), so check the timestamps too
+    if start_ts >= end_ts:
+        print(f"ERROR: The period '{period}' is empty in the server timezone ({start_date} to {end_date}).",
+              file=sys.stderr)
+        sys.exit(1)
+
+    # Local times Centreon should echo back in the CSV (01:00 when DST skips midnight)
+    GlobalVars.requested_period = [dt.fromtimestamp(ts, server_timezone).replace(tzinfo=None)
+                                   for ts in (start_ts, end_ts)]
+
+    return (start_ts, end_ts)
 
 
 ########################################
@@ -526,8 +536,8 @@ def get_command_line_args():
                         default='config.ini',  help='Configuration file (default = config.ini)')
     parser.add_argument('-o', '--pdf_output', action='store',  dest='pdf_output_file',
                         help='PDF file path (default = centreon_report.pdf)')
-    parser.add_argument('-p', '--period', action='store',
-                        dest='period',  help='Time Period (default = yesterday)')
+    parser.add_argument('-p', '--period', action='store', dest='period', choices=VALID_PERIODS,
+                        help='Time Period (default = yesterday)')
     parser.add_argument('--custom_period_start', action='store',
                         dest='custom_period_start',   help='Custom time period start')
     parser.add_argument('--custom_period_end', action='store',
@@ -572,38 +582,31 @@ def get_command_line_args():
     args_period = args.period
     GlobalVars.period = args_period if args_period else default_period
 
-    # Custom Period
-    default_custom_period_start = None
-    default_custom_period_end = None
-    args_custom_period_start = None
-    args_custom_period_end = None
+    if GlobalVars.period not in VALID_PERIODS:
+        print(f"ERROR: Invalid period '{GlobalVars.period}'. Valid values: {', '.join(VALID_PERIODS)}",
+              file=sys.stderr)
+        sys.exit(1)
 
-    # Get the custom period from configuration file.
-    if default_period == "custom":
-        (default_custom_period_start,
-         default_custom_period_end) = get_custom_periods_from_config()
+    # Custom period: command line wins over the configuration file
+    if GlobalVars.period == "custom":
+        start_text = args.custom_period_start or config.get(
+            'REPORT', 'custom_period_start', fallback=None)
+        end_text = args.custom_period_end or config.get(
+            'REPORT', 'custom_period_end', fallback=None)
 
-    # If argument is "-p custom", get the values of start and end custom period.
-    if args.period == "custom":
+        if not start_text or not end_text:
+            print("ERROR: The 'custom' period needs a start and an end date "
+                  "(custom_period_start/custom_period_end or --custom_period_start/--custom_period_end).",
+                  file=sys.stderr)
+            sys.exit(1)
+
         try:
-            args_custom_period_start = args.custom_period_start
-            args_custom_period_end = args.custom_period_end
-
-            try:
-                args_custom_period_start = parse(args_custom_period_start)
-                args_custom_period_end = parse(args_custom_period_end)
-
-            except:
-                print("ERROR: Invalid custom period dates.")
-                sys.exit()
-
-        except:
-            print("ERROR: Period_Start or Period_End invalid(s)")
-            sys.exit()
-
-    # Put custom periods (from configuration or argument) on the Global Vars
-    GlobalVars.custom_period_start = args_custom_period_start if args_custom_period_start else default_custom_period_start
-    GlobalVars.custom_period_end = args_custom_period_end if args_custom_period_end else default_custom_period_end
+            GlobalVars.custom_period_start = parse(start_text)
+            GlobalVars.custom_period_end = parse(end_text)
+        except (ValueError, OverflowError):
+            print(f"ERROR: Invalid custom period dates: '{start_text}' / '{end_text}'. Use YYYY-MM-DD.",
+                  file=sys.stderr)
+            sys.exit(1)
 
     # Email configuration
     try:
