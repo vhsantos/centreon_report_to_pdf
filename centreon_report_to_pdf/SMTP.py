@@ -30,7 +30,7 @@ def sent_pdf_by_email():
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
 
-    mode = str(GlobalVars.email_ssl_or_tls).strip().lower()
+    mode = GlobalVars.email_ssl_or_tls
 
     try:
         if mode == "ssl":
@@ -42,7 +42,7 @@ def sent_pdf_by_email():
 
         # The with block always closes the connection, even on errors
         with server:
-            server.ehlo()
+            server.ehlo_or_helo_if_needed()
 
             if mode != "ssl":
                 if server.has_extn('STARTTLS'):

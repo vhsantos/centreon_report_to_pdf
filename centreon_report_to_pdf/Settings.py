@@ -5,10 +5,12 @@ import datetime
 import os
 import re
 import requests
+import signal
 import sys
 import tempfile
 from datetime import datetime as dt
 from dateutil.parser import parse
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import GlobalVars
 
@@ -149,10 +151,12 @@ def get_smtp_parameters_from_config():
     except:
         pass
 
-    try:
-        GlobalVars.email_ssl_or_tls = config.get('SMTP', 'email_ssl_or_tls')
-    except:
-        pass
+    # Typos or an empty value must not silently turn encryption off
+    mode = (config.get('SMTP', 'email_ssl_or_tls', fallback=GlobalVars.email_ssl_or_tls) or '').strip().lower()
+    if mode not in ('ssl', 'tls', 'none'):
+        print(f"ERROR: Invalid email_ssl_or_tls '{mode}' in [SMTP]. Use ssl, tls or none.", file=sys.stderr)
+        sys.exit(1)
+    GlobalVars.email_ssl_or_tls = mode
 
     try:
         GlobalVars.email_port = config.getint('SMTP', 'email_port')
@@ -327,6 +331,8 @@ def get_csv_download_path_from_config():
     fd, csv_path = tempfile.mkstemp(prefix='centreon_', suffix='.csv')
     os.close(fd)
     atexit.register(lambda: os.path.exists(csv_path) and os.remove(csv_path))
+    # atexit doesn't run on SIGTERM unless we turn it into a normal exit
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     return csv_path
 
 
@@ -473,7 +479,7 @@ def login_to_centreon(session):
     """Log in to Centreon so the session gets its cookie."""
     autologin_url = config.get('CENTREON_SERVER', 'AutoLogin_URL', fallback='')
     if autologin_url:
-        session.get(autologin_url, timeout=REQUEST_TIMEOUT)
+        session.get(autologin_url, timeout=REQUEST_TIMEOUT).raise_for_status()
         return
 
     server = (config.get('CENTREON_SERVER', 'Server_URL', fallback='') or '').rstrip('/')
@@ -488,11 +494,20 @@ def login_to_centreon(session):
     response = session.post(server + '/authentication/providers/configurations/local',
                             json={'login': user, 'password': passwd}, timeout=REQUEST_TIMEOUT)
 
-    if response.status_code == 404:
-        # Older Centreon versions log in with a GET on index.php
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    # A successful login answers JSON with redirect_uri; a 200 HTML page is not a login
+    if response.status_code == 200 and isinstance(payload, dict) and 'redirect_uri' in payload:
+        return
+
+    if response.status_code == 404 or payload is None:
+        # Older Centreon versions don't have the API and log in with a GET on index.php
         session.get(server + '/index.php', timeout=REQUEST_TIMEOUT,
-                    params={'useralias': user, 'password': passwd, 'submitLogin': 'Connect'})
-    elif response.status_code != 200:
+                    params={'useralias': user, 'password': passwd, 'submitLogin': 'Connect'}).raise_for_status()
+    else:
         print(f"ERROR: Centreon login failed for user '{user}' (HTTP {response.status_code}).", file=sys.stderr)
         sys.exit(1)
 
@@ -539,7 +554,9 @@ def download_csv(url_csv):
     try:
         csv_download = get_centreon_session().get(url_csv, timeout=REQUEST_TIMEOUT)
     except requests.RequestException as e:
-        print(f"ERROR: Can't reach the Centreon server: {e}", file=sys.stderr)
+        # The exception text holds the full URL, which can carry the token or password
+        detail = f"HTTP {e.response.status_code}" if e.response is not None else type(e).__name__
+        print(f"ERROR: Request to the Centreon server {urlparse(url_csv).netloc} failed: {detail}", file=sys.stderr)
         sys.exit(1)
 
     # Check if download was OK (200)
