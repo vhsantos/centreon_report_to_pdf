@@ -330,9 +330,18 @@ def get_csv_download_path_from_config():
     # A fixed name in /tmp could be read or replaced by other users
     fd, csv_path = tempfile.mkstemp(prefix='centreon_', suffix='.csv')
     os.close(fd)
-    atexit.register(lambda: os.path.exists(csv_path) and os.remove(csv_path))
-    # atexit doesn't run on SIGTERM unless we turn it into a normal exit
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    def remove_csv():
+        if os.path.exists(csv_path):
+            os.remove(csv_path)
+
+    # atexit doesn't run on SIGTERM: clean up, then die from the signal so no except can swallow it
+    def on_sigterm(signum, frame):
+        remove_csv()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    atexit.register(remove_csv)
+    signal.signal(signal.SIGTERM, on_sigterm)
     return csv_path
 
 
@@ -503,7 +512,9 @@ def login_to_centreon(session):
     if response.status_code == 200 and isinstance(payload, dict) and 'redirect_uri' in payload:
         return
 
-    if response.status_code == 404 or payload is None:
+    # Only a missing API (404, or the 200 HTML fallback page) means an old Centreon;
+    # other errors stop here so the password is not resent in a URL
+    if response.status_code == 404 or (response.status_code == 200 and payload is None):
         # Older Centreon versions don't have the API and log in with a GET on index.php
         session.get(server + '/index.php', timeout=REQUEST_TIMEOUT,
                     params={'useralias': user, 'password': passwd, 'submitLogin': 'Connect'}).raise_for_status()
@@ -556,7 +567,8 @@ def download_csv(url_csv):
     except requests.RequestException as e:
         # The exception text holds the full URL, which can carry the token or password
         detail = f"HTTP {e.response.status_code}" if e.response is not None else type(e).__name__
-        print(f"ERROR: Request to the Centreon server {urlparse(url_csv).netloc} failed: {detail}", file=sys.stderr)
+        # hostname, not netloc: netloc keeps any user:password@ from the URL
+        print(f"ERROR: Request to the Centreon server {urlparse(url_csv).hostname} failed: {detail}", file=sys.stderr)
         sys.exit(1)
 
     # Check if download was OK (200)
