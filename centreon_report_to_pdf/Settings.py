@@ -391,6 +391,12 @@ def convert_periodo_to_timestamp():
 
     start_ts, end_ts = midnight_timestamp(start_date), midnight_timestamp(end_date)
 
+    # A zone can skip a whole day (Pacific/Apia, 2011-12-30), so check the timestamps too
+    if start_ts >= end_ts:
+        print(f"ERROR: The period '{period}' is empty in the server timezone ({start_date} to {end_date}).",
+              file=sys.stderr)
+        sys.exit(1)
+
     # Local times Centreon should echo back in the CSV (01:00 when DST skips midnight)
     GlobalVars.requested_period = [dt.fromtimestamp(ts, server_timezone).replace(tzinfo=None)
                                    for ts in (start_ts, end_ts)]
