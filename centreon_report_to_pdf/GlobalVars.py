@@ -10,6 +10,7 @@ password = None
 period = 'yesterday'
 custom_period_start = None
 custom_period_end = None
+requested_period = None
 pdf_output_file = 'centreon_report.pdf'
 csv_download_filepath = '/tmp/centreon.csv'
 sort_data_by_name = True

@@ -60,11 +60,15 @@ Some options are allowed at the command line to overrirde the default options on
         - last_month
         - this_year
         - last_year
+        - custom (needs `--custom_period_start` and `--custom_period_end`, or the same keys in the configuration file)
 
     ```    
     python3 centreon_report_to_pdf.py -p this_week
     python3 centreon_report_to_pdf.py -p this_year
+    python3 centreon_report_to_pdf.py -p custom --custom_period_start 2026-03-01 --custom_period_end 2026-04-01
     ```
+    Only full days are reported: the end date is not included (the example above covers all of March), and `this_*` periods don't work on their first day (e.g. `this_month` on the 1st).
+    Use the `YYYY-MM-DD` format for custom dates, other formats can be ambiguous (`03/04/2026`).
 
 - -o or --pdf_output /path/to/report.pdf
     - Allow your specific the path to pdf report.
@@ -76,6 +80,14 @@ Some options are allowed at the command line to overrirde the default options on
      ```
      python3 centreon_report_to_pdf.py --email_to user@gmail.com --email_to boss@office365.com --email_to it@mycompany.com
      ```
+
+# Time zone
+
+Set `Timezone` in the `[CENTREON_SERVER]` section to the time zone of your **Centreon server** (for example `Europe/Paris` or `America/Santiago`), not the one of the machine running the script.
+
+Centreon stores the availability data per day, from midnight to midnight in its own time zone. If the report period doesn't start and end at the server's midnight, Centreon leaves those days out and shows them as **Undetermined**. When this happens, the script prints a warning with the dates Centreon used.
+
+If `Timezone` is not set, UTC is used.
 
 # Host and Service Group IDs
 
