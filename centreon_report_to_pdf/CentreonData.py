@@ -117,7 +117,7 @@ def get_centreon_csv_details_HG():
             axis=1) == True].index.tolist()[0]
         # if exists a blank line, return all values before the blank line.
         csv_details = csv_details[0:first_row_with_all_NaN]
-    except:
+    except IndexError:
         # if don't exists a blank line, continue
         pass
 
@@ -169,7 +169,7 @@ def get_centreon_csv_details_SG():
             axis=1) == True].index.tolist()[0]
         # if exists a blank line, return all values before the blank line.
         csv_details = csv_details[0:first_row_with_all_NaN]
-    except:
+    except IndexError:
         # if don't exists a blank line, continue
         pass
 
@@ -215,9 +215,7 @@ def get_centreon_report_type():
         GlobalVars.report_type_name = 'Service Group'
     elif GlobalVars.report_type == 'Hostgroup':
         GlobalVars.report_type_name = 'Host Group'
-    elif GlobalVars.report_type == 'Host':
-        GlobalVars.report_type_name = 'Host'
     else:
-        print("Can't determinte the type of report on the CSV.")
-        # Finish  :-(
-        quit()
+        # Only Host Group and Service Group exports are supported (Host reports are not)
+        print(f"ERROR: Unsupported report type '{GlobalVars.report_type}' in the Centreon CSV.", file=sys.stderr)
+        sys.exit(1)
