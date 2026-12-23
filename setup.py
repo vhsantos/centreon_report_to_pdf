@@ -28,7 +28,7 @@ setup(
         'reportlab>=4.1,<6',
         'requests>=2.32,<3',
         'python-dateutil>=2.8.2,<5',
-        'tzdata; sys_platform == "win32"',
+        'tzdata',
     ],
     include_package_data=True
 )
