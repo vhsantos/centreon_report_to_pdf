@@ -69,6 +69,13 @@ def get_int(section, option, default):
         fail(f"'{option}' in [{section}] must be a number, not '{value}'.")
 
 
+def unquote_value(value):
+    """Remove one pair of matching quotes around the value, keeping quotes inside it."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+        return value[1:-1]
+    return value
+
+
 ########################################
 ########################################
 # Get a list of group IDs from the REPORTS_ID section
@@ -204,7 +211,7 @@ def prepare_pdf_output_file(pdf_output_file_path):
 def check_mail_syntax(email):
     """Simples function for validating an Email address"""
     # Simple check: allows + tags and long TLDs like .info or .company
-    regex = r'^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}$'
+    regex = r'^[\w+-]+(\.[\w+-]+)*@[\w-]+(\.[\w-]+)*\.[A-Za-z]{2,}$'
     return re.search(regex, email) is not None
 
 
@@ -453,10 +460,10 @@ def get_centreon_session():
 
     session = requests.Session()
 
-    # Proxy settings (optional); quotes are stripped because older examples used them
-    proxy_host = get_text('CENTREON_SERVER', 'proxy_host').strip('"\'')
-    proxy_port = get_text('CENTREON_SERVER', 'proxy_port').strip('"\'')
-    proxy_auth = get_text('CENTREON_SERVER', 'proxy_auth').strip('"\'')
+    # Proxy settings (optional); older examples wrapped the values in quotes
+    proxy_host = unquote_value(get_text('CENTREON_SERVER', 'proxy_host'))
+    proxy_port = unquote_value(get_text('CENTREON_SERVER', 'proxy_port'))
+    proxy_auth = unquote_value(get_text('CENTREON_SERVER', 'proxy_auth'))
 
     if proxy_host and proxy_port:
         credentials = ''
@@ -593,8 +600,11 @@ def get_command_line_args():
     GlobalVars.csv_download_filepath = get_csv_download_path_from_config()
 
     # Group IDs: the command line replaces the matching config option
-    GlobalVars.hosts_groups = args.HG_ID or get_group_ids_from_config('hosts_groups', 'Host Group')
-    GlobalVars.services_groups = args.SG_ID or get_group_ids_from_config('services_groups', 'Service Group')
+    # 0 means none, on the command line as in the config
+    GlobalVars.hosts_groups = [i for i in args.HG_ID if i != 0] if args.HG_ID \
+        else get_group_ids_from_config('hosts_groups', 'Host Group')
+    GlobalVars.services_groups = [i for i in args.SG_ID if i != 0] if args.SG_ID \
+        else get_group_ids_from_config('services_groups', 'Service Group')
     if not GlobalVars.hosts_groups and not GlobalVars.services_groups:
         fail("No Host Group or Service Group IDs: set hosts_groups/services_groups in [REPORTS_ID] or use -H/-S.")
 
