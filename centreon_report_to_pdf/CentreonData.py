@@ -50,23 +50,37 @@ def get_centreon_csv_resume():
     # Rename columns names that will be in the PDF
     csv_resume.columns = ["Status",  "Total Time",  "Mean Time",  "Alerts"]
 
-    # Clean trash (% or spaces) at numerics columns
-    # Convert columns "Total Time" and  "Mean Time" to numbers (strip the %)
-    csv_resume['Total Time'] = csv_resume['Total Time'].str.replace('%', '')
-    csv_resume['Mean Time'] = csv_resume['Mean Time'].str.replace('%', '')
+    # Strip the "%" but keep strings, so the PDF shows "100" and not "100.0"
+    for col_name in ['Total Time', 'Mean Time']:
+        csv_resume[col_name] = csv_resume[col_name].str.replace(
+            '%', '').str.strip().fillna('0')
 
-    # Fill NAN with 0
-    csv_resume = csv_resume.fillna(0)
+    # Downtime/Undetermined rows have no alert count
+    csv_resume['Alerts'] = pd.to_numeric(
+        csv_resume['Alerts'], errors='coerce').fillna(0).astype(int)
 
-    # convert Alerts to int (BUG at csv_reader)
-    csv_resume['Alerts'] = csv_resume['Alerts'].astype(int)
-
-    # Capitalize all strings at colum 0 - BUG diff between CSV
-    csv_resume = csv_resume.applymap(
-        lambda s: s.capitalize() if type(s) == str else s)
+    # Status case differs between CSV types (UP vs Up)
+    csv_resume['Status'] = csv_resume['Status'].str.capitalize()
 
     # Retun the details dataframe
     return csv_resume
+
+
+########################################
+########################################
+# Strip "%"/spaces and convert in place: "Alert" columns to int, the others to float
+def convert_numeric_columns(df, text_columns):
+    """Convert the numeric columns of a details dataframe in place."""
+    for col_name in df.columns:
+        if col_name in text_columns:
+            continue
+        cleaned = df[col_name].astype(str).str.replace(
+            '%', '').str.replace(' ', '')
+        values = pd.to_numeric(cleaned, errors='coerce')
+        if col_name.endswith('Alert'):
+            df[col_name] = values.fillna(0).astype(int)
+        else:
+            df[col_name] = values.astype(float)
 
 
 ########################################
@@ -106,29 +120,16 @@ def get_centreon_csv_details_HG():
         # if don't exists a blank line, continue
         pass
 
-    # Clean trash (% or spaces) at numerics columns
-    for col_name in COLUMN_DATA:
-        if col_name != 'Hosts' and col_name != 'Service':
-            csv_details[col_name] = csv_details[col_name].astype(
-                str).str.replace('%', '')
-            csv_details[col_name] = csv_details[col_name].astype(
-                str).str.replace(' ', '')
+    convert_numeric_columns(csv_details, ['Hosts'])
 
     # Rename columns names that will be in the PDF
     csv_details.columns = ['Hosts', 'Up', '', 'Down',
                            '', 'Unreachable', '', 'Scheduled', 'Undetermined']
 
-    # convert all percentages to float
-    for col_name in ['Up', 'Down', 'Unreachable', 'Scheduled', 'Undetermined']:
-        csv_details[col_name] = csv_details[col_name].astype(float)
-
-    # Convert all alers columns to integer
-    csv_details[''] = csv_details[''].astype(int)
-
     # Sort CSV by OK descending (to get focus in the most worse first)
     if GlobalVars.sort_data_by_name is False:
-        csv_details.sort_values(['Up', 'Hosts'],  axis=0, ascending=[
-                                True, True], inplace=True)
+        csv_details = csv_details.sort_values(
+            ['Up', 'Hosts'], axis=0, ascending=[True, True])
 
     # Retun the details dataframe
     return csv_details
@@ -171,29 +172,16 @@ def get_centreon_csv_details_SG():
         # if don't exists a blank line, continue
         pass
 
-    # Clean trash (% or spaces) at numerics columns
-    for col_name in COLUMN_DATA:
-        if col_name != "Host" and col_name != "Service":
-            csv_details[col_name] = csv_details[col_name].astype(
-                str).str.replace('%', '')
-            csv_details[col_name] = csv_details[col_name].astype(
-                str).str.replace(' ', '')
+    convert_numeric_columns(csv_details, ['Host', 'Service'])
 
     # Rename columns names that will be in the PDF
     csv_details.columns = ['Host', 'Service', 'OK', '', 'Warning',
                            '', 'Critical', '', 'Unknown', '', 'Scheduled', 'Undetermined']
 
-    # convert all percentages to float
-    for col_name in ['OK', 'Warning', 'Critical', 'Unknown', 'Scheduled', 'Undetermined']:
-        csv_details[col_name] = csv_details[col_name].astype(float)
-
-    # Convert all alers columns to integer
-    csv_details[''] = csv_details[''].astype(int)
-
     # Sort CSV by OK descending (to get focus in the most worse first)
     if GlobalVars.sort_data_by_name is False:
-        csv_details.sort_values(["OK", "Host",  "Service"],  axis=0, ascending=[
-                                True, True, True], inplace=True)
+        csv_details = csv_details.sort_values(
+            ["OK", "Host", "Service"], axis=0, ascending=[True, True, True])
 
     # Retun the details dataframe
     return csv_details
