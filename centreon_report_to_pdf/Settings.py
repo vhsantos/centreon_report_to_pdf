@@ -567,14 +567,23 @@ def get_centreon_session():
 ########################################
 ########################################
 def download_csv(url_csv):
-    try:
-        csv_download = get_centreon_session().get(url_csv, timeout=REQUEST_TIMEOUT)
-    except requests.RequestException as e:
-        # The exception text holds the full URL, which can carry the token or password
-        detail = f"HTTP {e.response.status_code}" if e.response is not None else type(e).__name__
-        # hostname, not netloc: netloc keeps any user:password@ from the URL
-        print(f"ERROR: Request to the Centreon server {urlparse(url_csv).hostname} failed: {detail}", file=sys.stderr)
-        sys.exit(1)
+    global centreon_session
+    for attempt in (1, 2):
+        try:
+            csv_download = get_centreon_session().get(url_csv, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as e:
+            # The exception text holds the full URL, which can carry the token or password
+            detail = f"HTTP {e.response.status_code}" if e.response is not None else type(e).__name__
+            # hostname, not netloc: netloc keeps any user:password@ from the URL
+            print(f"ERROR: Request to the Centreon server {urlparse(url_csv).hostname} failed: {detail}",
+                  file=sys.stderr)
+            sys.exit(1)
+
+        # The reused session may have expired: log in again once
+        if attempt == 1 and 'Bad Session' in csv_download.text:
+            centreon_session = None
+            continue
+        break
 
     # Check if download was OK (200)
     if 'undefined' in (csv_download.text):
@@ -584,7 +593,11 @@ def download_csv(url_csv):
         # Don't follow symlinks and keep the file private: the path may be in a shared folder like /tmp
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
         try:
-            with os.fdopen(os.open(GlobalVars.csv_download_filepath, flags, 0o600), 'wb') as csv_file:
+            fd = os.open(GlobalVars.csv_download_filepath, flags, 0o600)
+            # The mode above only applies to new files, so fix an existing one too
+            if hasattr(os, 'fchmod'):
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, 'wb') as csv_file:
                 csv_file.write(csv_download.content)
         except OSError as e:
             print(f"ERROR: Can't write the CSV file {GlobalVars.csv_download_filepath}: {e}", file=sys.stderr)

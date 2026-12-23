@@ -40,8 +40,7 @@ def sent_pdf_by_email():
             server = smtplib.SMTP(GlobalVars.email_server, GlobalVars.email_port,
                                   timeout=SMTP_TIMEOUT)
 
-        # The with block always closes the connection, even on errors
-        with server:
+        try:
             server.ehlo_or_helo_if_needed()
 
             if mode != "ssl":
@@ -58,6 +57,16 @@ def sent_pdf_by_email():
                 server.login(GlobalVars.email_username, GlobalVars.email_password)
 
             server.send_message(msg, from_addr=GlobalVars.email_from, to_addrs=GlobalVars.email_to)
+
+        except BaseException:
+            server.close()
+            raise
+
+        # Already sent: a failing QUIT must not become an error, or a cron retry would send it twice
+        try:
+            server.quit()
+        except (smtplib.SMTPException, OSError):
+            server.close()
 
     except (smtplib.SMTPException, OSError) as e:
         print(f"ERROR: Can't send the email via {GlobalVars.email_server}:{GlobalVars.email_port}: {e}",
