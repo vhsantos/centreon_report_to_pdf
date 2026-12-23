@@ -113,6 +113,8 @@ You can change the configuration file to sent the PDF report by email. Actually,
 - Sent the PDF Report to one or more recipients.
 - Use a text file like email body template.
 
+`email_ssl_or_tls` can be `ssl` (TLS from the start, usually port 465), `tls` (STARTTLS is required: the email is not sent if the server doesn't offer it) or `none` (STARTTLS only if offered). The server certificate is checked; set `email_verify_ssl = False` only for self-signed certificates.
+
 
 # Report Example
 [centreon_report.pdf](http://downloads.vhsantos.net/centreon_report.pdf)
