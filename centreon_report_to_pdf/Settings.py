@@ -308,7 +308,8 @@ def get_csv_download_path_from_config():
 # Get the Centreon server timezone from configuration file.
 def get_server_timezone():
     """Get the Centreon server timezone from configuration file."""
-    tz_name = config.get('CENTREON_SERVER', 'Timezone', fallback='').strip()
+    # A bare 'Timezone' line gives None (allow_no_value)
+    tz_name = (config.get('CENTREON_SERVER', 'Timezone', fallback='') or '').strip()
 
     if tz_name == '':
         print("WARNING: 'Timezone' is not set in [CENTREON_SERVER], using UTC. "
@@ -388,7 +389,13 @@ def convert_periodo_to_timestamp():
     def midnight_timestamp(day):
         return int(dt(day.year, day.month, day.day, tzinfo=server_timezone).timestamp())
 
-    return (midnight_timestamp(start_date), midnight_timestamp(end_date))
+    start_ts, end_ts = midnight_timestamp(start_date), midnight_timestamp(end_date)
+
+    # Local times Centreon should echo back in the CSV (01:00 when DST skips midnight)
+    GlobalVars.requested_period = [dt.fromtimestamp(ts, server_timezone).replace(tzinfo=None)
+                                   for ts in (start_ts, end_ts)]
+
+    return (start_ts, end_ts)
 
 
 ########################################

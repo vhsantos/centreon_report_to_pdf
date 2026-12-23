@@ -201,10 +201,12 @@ def get_centreon_report_type():
     # Get the content of first field on CSV
     GlobalVars.report_type = data_df.columns[0]
 
-    # Dates off midnight mean our window doesn't match Centreon's daily rows
+    # Other dates than the ones we asked for mean our window doesn't match Centreon's daily rows
     period_dates = [data_df[col][0] for col in data_df.columns[1:3]]
-    if any(hasattr(d, 'hour') and (d.hour, d.minute, d.second) != (0, 0, 0) for d in period_dates):
-        print(f"WARNING: Centreon reports the period as {period_dates[0]} - {period_dates[1]}, not midnight. "
+    expected = GlobalVars.requested_period
+    if expected and any(hasattr(d, 'hour') and d != e for d, e in zip(period_dates, expected)):
+        print(f"WARNING: Centreon reports the period as {period_dates[0]} - {period_dates[1]}, "
+              f"but {expected[0]} - {expected[1]} was requested. "
               "Set 'Timezone' in [CENTREON_SERVER] to the Centreon server timezone, "
               "otherwise days are shown as Undetermined.", file=sys.stderr)
 
