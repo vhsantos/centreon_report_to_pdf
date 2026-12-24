@@ -13,6 +13,7 @@ custom_period_end = None
 requested_period = None
 pdf_output_file = 'centreon_report.pdf'
 csv_download_filepath = None
+csv_keep_filepath = None
 sort_data_by_name = True
 column_size_host = 'auto'
 column_size_service = 'auto'

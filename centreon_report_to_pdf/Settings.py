@@ -340,14 +340,12 @@ def on_sigterm(signum, frame):
 
 
 def get_csv_download_path_from_config():
-    """Return the CSV path from the config, or a private temporary file removed at exit."""
-    # Staging files are written for configured paths too, so always clean up
+    """Return a private temporary CSV file to process; a configured path only gets a copy."""
     atexit.register(remove_temp_files)
     signal.signal(signal.SIGTERM, on_sigterm)
 
-    csv_path = config.get('REPORT', 'csv_download_filepath', fallback='')
-    if csv_path:
-        return csv_path
+    # Overlapping runs could replace a shared file before it's read, so it's never the one processed
+    GlobalVars.csv_keep_filepath = config.get('REPORT', 'csv_download_filepath', fallback='') or None
 
     # A fixed name in /tmp could be read or replaced by other users
     fd, csv_path = tempfile.mkstemp(prefix='centreon_', suffix='.csv')
@@ -603,29 +601,41 @@ def download_csv(url_csv):
         print('ERROR: Host Group o Service Group ID not found on Centreon server.', file=sys.stderr)
         sys.exit(1)
     elif csv_download.status_code == 200 and 'Bad Session' not in (csv_download.text):
-        # Write a new private file next to the target and rename it into place: a symlink, hard link
-        # or FIFO planted at the path (e.g. in /tmp) is replaced, never followed or truncated
-        csv_path = GlobalVars.csv_download_filepath
-        tmp_path = None
-        try:
-            fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(csv_path)), suffix='.csv')
-            temp_files.add(tmp_path)
-            with os.fdopen(fd, 'wb') as csv_file:
-                csv_file.write(csv_download.content)
-            os.replace(tmp_path, csv_path)
-            temp_files.discard(tmp_path)
-            tmp_path = None
-        except OSError as e:
-            print(f"ERROR: Can't write the CSV file {csv_path}: {e}", file=sys.stderr)
-            sys.exit(1)
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                os.remove(tmp_path)
-                temp_files.discard(tmp_path)
+        # Our own mkstemp file, so it can be written directly
+        with open(GlobalVars.csv_download_filepath, 'wb') as csv_file:
+            csv_file.write(csv_download.content)
+
+        if GlobalVars.csv_keep_filepath:
+            keep_csv_copy(GlobalVars.csv_keep_filepath, csv_download.content)
 
     else:
         print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
         sys.exit(1)
+
+
+########################################
+########################################
+# Save a copy of the CSV at the configured path.
+def keep_csv_copy(csv_path, content):
+    """Write content to csv_path through a private file renamed into place."""
+    # A symlink, hard link or FIFO planted at the path (e.g. in /tmp) is replaced, never followed or truncated
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(csv_path)), suffix='.csv')
+        temp_files.add(tmp_path)
+        with os.fdopen(fd, 'wb') as csv_file:
+            csv_file.write(content)
+        os.replace(tmp_path, csv_path)
+        temp_files.discard(tmp_path)
+        tmp_path = None
+    except OSError as e:
+        print(f"ERROR: Can't write the CSV file {csv_path}: {e}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+            temp_files.discard(tmp_path)
+
 
 # Create a list of arguments to command line.
 
