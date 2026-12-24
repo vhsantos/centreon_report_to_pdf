@@ -8,8 +8,8 @@ updates:
     # These pins are the declared minimums tested in CI, they change only when the minimums do
     exclude-paths:
       - "tests/constraints-min.txt"
-    # Keep the declared minimums, only allow newer versions (the constraints above stay valid)
-    versioning-strategy: widen
+    # Change a range only when a new release falls outside it, so the declared minimums stay put
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
     groups:
