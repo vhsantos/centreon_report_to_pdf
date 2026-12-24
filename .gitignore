@@ -156,3 +156,4 @@ dmypy.json
 .envrc
 .pytest_cache/
 .ruff_cache/
+*.e4p
