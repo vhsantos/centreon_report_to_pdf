@@ -1,7 +1,7 @@
 from CentreonData import *
 from datetime import date
 from reportlab.graphics.charts.piecharts import Pie
-from reportlab.graphics.shapes import Drawing
+from reportlab.graphics.shapes import Drawing, String
 from reportlab.lib.colors import green, lightgreen,  red,  black,  orange,  grey,  blueviolet,  silver, salmon, whitesmoke
 from reportlab.lib.enums import TA_LEFT,  TA_CENTER
 from reportlab.lib.pagesizes import A4
@@ -278,6 +278,7 @@ def foot2(canvas, doc):
     canvas.saveState()
     canvas.setFont('Times-Roman', 9)
     canvas.drawString(width-20*mm, 2*mm, "Page %d" % doc.page)
+    canvas.restoreState()
 
 
 ########################################
@@ -295,6 +296,11 @@ def pie_chart_with_legend():
 
     # Position of the Pie
     drawing = Drawing(width=10*mm, height=70*mm)
+
+    # A pie can't be drawn when every value is 0 (no data for the period)
+    if sum(data_list) == 0:
+        drawing.add(String(14*mm, 35*mm, "No data for this period"))
+        return drawing
 
     # Set some Pie parameters
     pie = Pie()
@@ -407,9 +413,8 @@ def build_table_resume():
     elif GlobalVars.report_type == 'Hostgroup':
         table.setStyle(styleTableResume_HG)
     else:
-        print("Can't determinte the type of report to create a table resume.")
-        # Finish  :-(
-        sys.exit()()
+        print("ERROR: Can't determine the type of report to create the resume table.", file=sys.stderr)
+        sys.exit(1)
 
     # Get the number of rows (+1 for two lines headers)
     data_len = len(data_df) + 1
@@ -501,9 +506,8 @@ def build_table_details():
 
     # If None Report
     else:
-        print("Can't determinte the type of report to create a table details.")
-        # Finish  :-(
-        sys.exit()()
+        print("ERROR: Can't determine the type of report to create the details table.", file=sys.stderr)
+        sys.exit(1)
 
     # Get the number of rows (+2 for two lines headers)
     data_len = len(data_df) + 2
@@ -596,8 +600,9 @@ def prepare_report():
     templates.append(PageTemplate(frames=framesOthersPages,
                      id="otherspages", onPage=foot2))
 
-    # Add this templates to document.
-    doc.addPageTemplates(templates)
+    # Add the templates only once, this runs for every CSV
+    existing_ids = {t.id for t in doc.pageTemplates}
+    doc.addPageTemplates([t for t in templates if t.id not in existing_ids])
 
     # check if we need to add a Cover Page
     if GlobalVars.include_cover_page is True:
@@ -631,8 +636,6 @@ def prepare_report():
 
     # Create and add table_details on second page
     contents.append(build_table_resume())
-
-    contents.append
 
     # Next content will be on Frame_Details
     contents.append(FrameBreak())
@@ -721,7 +724,11 @@ def build_report():
         download_csv(url)
 
         # Process the CSV and put the content of this doc in the story
-        all_contents.extend(prepare_report())
+        # A CSV with missing columns or sections fails here, so give a clear error instead of a traceback
+        try:
+            all_contents.extend(prepare_report())
+        except (ValueError, KeyError, IndexError, AttributeError, TypeError, pd.errors.ParserError) as e:
+            fail(f"Can't read the CSV sent by Centreon ({type(e).__name__}: {e}).")
 
     # Build the Document. Finally !!! :D
     doc.build(all_contents)

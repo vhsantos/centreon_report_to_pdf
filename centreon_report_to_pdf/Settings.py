@@ -1,6 +1,7 @@
 import argparse
 import atexit
 import configparser
+import csv
 import datetime
 import os
 import re
@@ -10,7 +11,7 @@ import sys
 import tempfile
 from datetime import datetime as dt
 from dateutil.parser import parse
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import GlobalVars
 
@@ -31,44 +32,66 @@ config_file_path = 'config.ini'
 
 ########################################
 ########################################
-# Get the HostGroup IDs from ID section
-def get_HG_IDs_from_config():
-    """Get the HostGroup ID wiht space and convert it to a list"""
-    # check if all HG_IDs are integers.
-    try:
-        hg_list = config.get('REPORTS_ID', 'Hosts_Groups').replace(
-            ' ', '').split(',')
-        # Check if values are only integers
-        try:
-            hg_list = [int(x) for x in hg_list]
-        except:
-            return [0]
-    except:
-        print("Can't get the Host Groups IDs from the configuration file.")
-        sys.exit()
-
-    return hg_list
+# Print an error and stop.
+def fail(message):
+    """Print an error on stderr and exit with code 1."""
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(1)
 
 
 ########################################
 ########################################
-# Get the HostGroup IDs from ID section
-def get_SG_IDs_from_config():
-    """Get the HostGroup ID wiht space and convert it to a list"""
-    # check if all HG_IDs are integers.
-    try:
-        hg_list = config.get('REPORTS_ID', 'services_groups').replace(
-            ' ', '').split(',')
-        # Check if values are only integers
-        try:
-            hg_list = [int(x) for x in hg_list]
-        except:
-            return [0]
-    except:
-        print("Can't get the Services Groups IDs from the configuration file.")
-        sys.exit()
+# Small config readers that fail with a clear message instead of a traceback.
+def get_text(section, option, default=''):
+    """Return the option as stripped text, or default when missing or empty."""
+    value = config.get(section, option, fallback=None)
+    value = '' if value is None else value.strip()
+    return value if value != '' else default
 
-    return hg_list
+
+def get_bool(section, option, default):
+    """Return the option as a boolean, or default when missing or empty."""
+    value = get_text(section, option)
+    if value == '':
+        return default
+    if value.lower() not in config.BOOLEAN_STATES:
+        fail(f"'{option}' in [{section}] must be true or false, not '{value}'.")
+    return config.BOOLEAN_STATES[value.lower()]
+
+
+def get_int(section, option, default):
+    """Return the option as an integer, or default when missing or empty."""
+    value = get_text(section, option)
+    if value == '':
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        fail(f"'{option}' in [{section}] must be a number, not '{value}'.")
+
+
+def unquote_value(value):
+    """Remove one pair of matching quotes around the value, keeping quotes inside it."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+        return value[1:-1]
+    return value
+
+
+########################################
+########################################
+# Get a list of group IDs from the REPORTS_ID section
+def get_group_ids_from_config(option, label):
+    """Return the group IDs as a list of integers; 0 and empty values mean none."""
+    ids = []
+    for item in get_text('REPORTS_ID', option).split(','):
+        item = item.strip()
+        if item == '':
+            continue
+        try:
+            ids.append(int(item))
+        except ValueError:
+            fail(f"Invalid {label} ID '{item}' in '{option}' [REPORTS_ID]. IDs must be numbers.")
+    return [i for i in ids if i != 0]
 
 
 ########################################
@@ -76,14 +99,10 @@ def get_SG_IDs_from_config():
 # Get the Period from configuration file.
 def get_period_from_config():
     """Get the Period from configuration file."""
-    # Check if period is defined on configuration file.
-    try:
-        period = config.get('REPORT', 'period')
-    except:
-        print("INFO: Can't determinte the period. Using yesterday")
+    period = get_text('REPORT', 'period')
+    if period == '':
+        print("INFO: No period in the configuration file. Using yesterday", file=sys.stderr)
         period = "yesterday"
-        pass
-
     return period
 
 
@@ -92,14 +111,9 @@ def get_period_from_config():
 # Get the Server URL from configuration file.
 def get_server_url_from_config():
     """Get the Server URL from configuration file."""
-    try:
-        # Get the server url from configuration file.
-        server_url = config.get('CENTREON_SERVER', 'Server_URL')
-
-    except configparser.NoOptionError:
-        print("ERROR: Can't find server_url on configuration file.")
-        sys.exit()
-
+    server_url = get_text('CENTREON_SERVER', 'Server_URL')
+    if server_url == '':
+        fail("Can't find server_url in [CENTREON_SERVER].")
     return server_url
 
 
@@ -109,83 +123,37 @@ def get_server_url_from_config():
 def get_smtp_parameters_from_config():
     """Get SMTP parameters from configuration file."""
 
-    # Get from
-    try:
-        GlobalVars.email_from = config.get('SMTP', 'email_from')
+    GlobalVars.email_from = get_text('SMTP', 'email_from')
+    if not check_mail_syntax(GlobalVars.email_from):
+        fail(f"Invalid or missing email_from in [SMTP]: '{GlobalVars.email_from}'.")
 
-        # strip any space at the begin or end
-        GlobalVars.email_from = str(GlobalVars.email_from.strip())
+    GlobalVars.email_to = [t.strip() for t in get_text('SMTP', 'email_to').split(',') if t.strip()]
+    if not GlobalVars.email_to:
+        fail("Missing email_to in [SMTP].")
+    for e in GlobalVars.email_to:
+        if not check_mail_syntax(e):
+            fail(f"Invalid email_to address in [SMTP]: '{e}'.")
 
-        if check_mail_syntax(GlobalVars.email_from) is False:
-            sys.exit()
-
-    except:
-        print("ERROR: Can't get the email From or it is invalid.")
-        sys.exit()
-
-    # Get To
-    try:
-        GlobalVars.email_to = config.get('SMTP', 'email_to').split(',')
-
-        # strip any space at the begin or end
-        GlobalVars.email_to = [str(t).strip() for t in GlobalVars.email_to]
-
-        for e in GlobalVars.email_to:
-            if check_mail_syntax(e) is False:
-                sys.exit()
-
-    except:
-        print("ERROR: Can't get the email To or it is invalid.")
-        sys.exit()
-
-    # Get some default values
-    try:
-        GlobalVars.email_subject = config.get('SMTP', 'email_subject')
-    except:
-        pass
-
+    GlobalVars.email_subject = get_text('SMTP', 'email_subject', GlobalVars.email_subject)
     GlobalVars.email_body_txt_file = find_email_body_file(
-        config.get('SMTP', 'email_body_txt_file', fallback='') or GlobalVars.email_body_txt_file)
-
-    GlobalVars.email_verify_ssl = config.getboolean('SMTP', 'email_verify_ssl', fallback=True)
-
-    try:
-        GlobalVars.email_server = config.get('SMTP', 'email_server')
-    except:
-        pass
+        get_text('SMTP', 'email_body_txt_file', GlobalVars.email_body_txt_file))
+    GlobalVars.email_verify_ssl = get_bool('SMTP', 'email_verify_ssl', True)
+    GlobalVars.email_server = get_text('SMTP', 'email_server', GlobalVars.email_server)
 
     # Typos or an empty value must not silently turn encryption off
     mode = (config.get('SMTP', 'email_ssl_or_tls', fallback=GlobalVars.email_ssl_or_tls) or '').strip().lower()
     if mode not in ('ssl', 'tls', 'none'):
-        print(f"ERROR: Invalid email_ssl_or_tls '{mode}' in [SMTP]. Use ssl, tls or none.", file=sys.stderr)
-        sys.exit(1)
+        fail(f"Invalid email_ssl_or_tls '{mode}' in [SMTP]. Use ssl, tls or none.")
     GlobalVars.email_ssl_or_tls = mode
 
-    try:
-        GlobalVars.email_port = config.getint('SMTP', 'email_port')
-    except:
-        pass
+    GlobalVars.email_port = get_int('SMTP', 'email_port', GlobalVars.email_port)
+    GlobalVars.email_authentication = get_bool('SMTP', 'email_authentication', GlobalVars.email_authentication)
 
-    try:
-        GlobalVars.email_authentication = config.getboolean(
-            'SMTP', 'email_authentication')
-    except:
-        pass
-
-    # Check by username and password if authentication is enable
     if GlobalVars.email_authentication is True:
-        try:
-            GlobalVars.email_username = config.get('SMTP', 'email_username')
-            GlobalVars.email_password = config.get('SMTP', 'email_password')
-
-            # check if username or password are not configured.
-            if GlobalVars.email_username is None or GlobalVars.email_password is None or len(GlobalVars.email_username) == 0 or len(GlobalVars.email_password) == 0:
-                sys.exit()
-
-        except:
-            print(
-                "ERROR: Can't get username or password to authentication on configuration file.")
-            sys.exit()
+        GlobalVars.email_username = get_text('SMTP', 'email_username')
+        GlobalVars.email_password = get_text('SMTP', 'email_password')
+        if not GlobalVars.email_username or not GlobalVars.email_password:
+            fail("email_authentication is on, but email_username or email_password is missing in [SMTP].")
 
 
 ########################################
@@ -194,95 +162,46 @@ def get_smtp_parameters_from_config():
 def get_cover_parameters_from_config():
     """Get Cover Page parameters from configuration file."""
 
-    # get the path to logo file.
-    try:
-        logo_file = config.get('COVER', 'cover_logo_file')
+    logo_file = get_text('COVER', 'cover_logo_file')
+    if logo_file:
+        if os.path.isfile(logo_file):
+            GlobalVars.cover_logo_file = logo_file
+        else:
+            print(f"WARNING: Cover logo '{logo_file}' not found, the cover has no logo.", file=sys.stderr)
 
-        # Check if the logo file exists.
-        if os.path.exists(logo_file):
-            GlobalVars.cover_logo_file = config.get('COVER', 'cover_logo_file')
+    # The logo frame is 100x50 mm, bigger values are ignored
+    logo_size_x = get_int('COVER', 'cover_logo_size_x', GlobalVars.cover_logo_size_x)
+    logo_size_y = get_int('COVER', 'cover_logo_size_y', GlobalVars.cover_logo_size_y)
+    if logo_size_x <= 100 and logo_size_y <= 50:
+        GlobalVars.cover_logo_size_x = logo_size_x
+        GlobalVars.cover_logo_size_y = logo_size_y
+    else:
+        print("WARNING: The cover logo size can't be more than 100x50, using the default size.", file=sys.stderr)
 
-    except:
-        pass
-
-    # get the size
-    try:
-        logo_size_x = config.getint('COVER', 'cover_logo_size_x')
-        logo_size_y = config.getint('COVER', 'cover_logo_size_y')
-
-        # Check the logo size is valid
-        if logo_size_x <= 100:
-            GlobalVars.cover_logo_size_x = config.getint(
-                'COVER', 'cover_logo_size_x')
-        if logo_size_y <= 50:
-            GlobalVars.cover_logo_size_y = config.getint(
-                'COVER', 'cover_logo_size_y')
-    except:
-        pass
-
-    # get the lines texts to title and text
-    try:
-        GlobalVars.cover_title_1 = config.get('COVER', 'cover_title_1')
-    except:
-        pass
-
-    try:
-        GlobalVars.cover_title_2 = config.get('COVER', 'cover_title_2')
-    except:
-        pass
-
-    try:
-        GlobalVars.cover_text_1 = config.get('COVER', 'cover_text_1')
-    except:
-        pass
-
-    try:
-        GlobalVars.cover_text_2 = config.get('COVER', 'cover_text_2')
-    except:
-        pass
-
-    # Check if we need to add the date and server URL
-    try:
-        GlobalVars.cover_extra_info = config.getboolean(
-            'COVER', 'cover_extra_info')
-    except:
-        pass
-
-    try:
-        GlobalVars.cover_date_format = config.get('COVER', 'cover_date_format')
-    except:
-        pass
+    # An empty text line is allowed, so only a missing option uses the default
+    GlobalVars.cover_title_1 = (config.get('COVER', 'cover_title_1', fallback=GlobalVars.cover_title_1) or '').strip()
+    GlobalVars.cover_title_2 = (config.get('COVER', 'cover_title_2', fallback=GlobalVars.cover_title_2) or '').strip()
+    GlobalVars.cover_text_1 = (config.get('COVER', 'cover_text_1', fallback=GlobalVars.cover_text_1) or '').strip()
+    GlobalVars.cover_text_2 = (config.get('COVER', 'cover_text_2', fallback=GlobalVars.cover_text_2) or '').strip()
+    GlobalVars.cover_extra_info = get_bool('COVER', 'cover_extra_info', GlobalVars.cover_extra_info)
+    GlobalVars.cover_date_format = get_text('COVER', 'cover_date_format', GlobalVars.cover_date_format)
 
 
 ########################################
 ########################################
-# Get the pdf_output_file from configuration file.
-def get_pdf_output_file_from_config():
-    """Get the pdf_output_file from configuration file."""
+# Make sure the folder of the PDF file exists.
+def prepare_pdf_output_file(pdf_output_file_path):
+    """Create the folder of the PDF file if needed and return the path."""
+    directory = os.path.dirname(pdf_output_file_path)
 
-    # check if pdf_output_file exists configuration file.
-    try:
-        pdf_output_file_path = config.get('REPORT', 'pdf_output_file')
-        # Get the directory path
-        directory = os.path.dirname(pdf_output_file_path)
-
-        if directory != "":
-            # check if path directory exist, if not, create it.
-            if not os.path.exists(directory):
-                try:
-                    os.makedirs(directory)
-                except:
-                    print("Can't create directory: " + directory)
-                    sys.exit()
-            # If exist, check if it is a directory.
-            else:
-                if os.path.isdir(directory) is not True:
-                    print("Directory path is a file.")
-                    sys.exit()
-
-    except:
-        print("Can't get the PDF_Output_File from the configuration file.")
-        sys.exit()
+    if directory != "":
+        if not os.path.exists(directory):
+            try:
+                os.makedirs(directory)
+            except OSError as e:
+                fail(f"Can't create directory {directory}: {e}")
+        elif not os.path.isdir(directory):
+            fail(f"The PDF folder {directory} is a file.")
 
     return pdf_output_file_path
 
@@ -292,15 +211,9 @@ def get_pdf_output_file_from_config():
 # Simples function for validating an Email address
 def check_mail_syntax(email):
     """Simples function for validating an Email address"""
-
-    # Make a regular expression  for validating an Email
-    regex = r'^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$'
-
-    # pass the regualar expression and the string in search() method
-    if (re.search(regex, email)):
-        return True
-    else:
-        return False
+    # Simple check: allows + tags and long TLDs like .info or .company
+    regex = r'^[\w+-]+(\.[\w+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$'
+    return re.search(regex, email) is not None
 
 
 ########################################
@@ -525,7 +438,7 @@ def login_to_centreon(session):
     # other errors stop here so the password is not resent in a URL
     if response.status_code == 404 or (response.status_code == 200 and payload is None):
         # The old GET login puts the password in the URL (and in access logs), so it's opt-in
-        if not config.getboolean('CENTREON_SERVER', 'allow_legacy_login', fallback=False):
+        if not get_bool('CENTREON_SERVER', 'allow_legacy_login', False):
             print("ERROR: The Centreon login API was not found. Use 'autologin_url', or set "
                   "'allow_legacy_login = true' for Centreon older than 21.10 (sends the password in the URL).",
                   file=sys.stderr)
@@ -548,25 +461,25 @@ def get_centreon_session():
 
     session = requests.Session()
 
-    # Check for proxy settings on the configuration file (optional)
-    try:
-        proxy_host = config.get('CENTREON_SERVER', 'proxy_host')
-        proxy_port = config.get('CENTREON_SERVER', 'proxy_port')
-        proxy_auth = config.get('CENTREON_SERVER', 'proxy_auth', fallback=':')
+    # Proxy settings (optional); older examples wrapped the values in quotes
+    proxy_host = unquote_value(get_text('CENTREON_SERVER', 'proxy_host'))
+    proxy_port = unquote_value(get_text('CENTREON_SERVER', 'proxy_port'))
+    proxy_auth = unquote_value(get_text('CENTREON_SERVER', 'proxy_auth'))
 
-        # Proxy setup
-        if proxy_host != "" and proxy_port != "":
-            proxies = {
-                "https": "https://{}@{}:{}/".format(proxy_auth, proxy_host, proxy_port),
-                "http": "http://{}@{}:{}/".format(proxy_auth, proxy_host, proxy_port)
-            }
-            # Update session with proxy parameters
-            session.proxies.update(proxies)
-    except:
-        pass
+    if proxy_host and proxy_port:
+        if not proxy_port.isdigit():
+            fail(f"proxy_port in [CENTREON_SERVER] must be a number, not '{proxy_port}'.")
+        credentials = ''
+        if proxy_auth not in ('', ':'):
+            proxy_user, _, proxy_pass = proxy_auth.partition(':')
+            credentials = f"{quote(proxy_user, safe='')}:{quote(proxy_pass, safe='')}@"
+        # Most proxies take plain http even for https traffic (CONNECT), so that's the default scheme
+        scheme, _, host = proxy_host.rpartition('://')
+        proxy_url = f"{scheme or 'http'}://{credentials}{host}:{proxy_port}"
+        session.proxies.update({'http': proxy_url, 'https': proxy_url})
 
     # Check if user have been disabled the SSL verification. Bad idea, but necesary to work with autosign/expired certificates
-    session.verify = config.getboolean('CENTREON_SERVER', 'verify_ssl', fallback=True)
+    session.verify = get_bool('CENTREON_SERVER', 'verify_ssl', True)
 
     login_to_centreon(session)
     centreon_session = session
@@ -596,21 +509,33 @@ def download_csv(url_csv):
             continue
         break
 
-    # Check if download was OK (200)
-    if 'undefined' in (csv_download.text):
-        print('ERROR: Host Group o Service Group ID not found on Centreon server.', file=sys.stderr)
-        sys.exit(1)
-    elif csv_download.status_code == 200 and 'Bad Session' not in (csv_download.text):
-        # Our own mkstemp file, so it can be written directly
-        with open(GlobalVars.csv_download_filepath, 'wb') as csv_file:
-            csv_file.write(csv_download.content)
+    # Name the group in errors, without the URL (it can carry the token)
+    query = parse_qs(urlparse(url_csv).query)
+    group = ('Host Group ' + query['hostgroup'][0]) if 'hostgroup' in query \
+        else ('Service Group ' + query.get('servicegroup', ['?'])[0])
 
-        if GlobalVars.csv_keep_filepath:
-            keep_csv_copy(GlobalVars.csv_keep_filepath, csv_download.content)
+    if csv_download.status_code != 200:
+        fail(f"Centreon answered HTTP {csv_download.status_code} for {group}.")
 
-    else:
-        print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
-        sys.exit(1)
+    # Decode the bytes ourselves: Centreon sends no charset, and utf-8-sig drops a BOM like pandas does
+    lines = csv_download.content.decode('utf-8-sig', errors='replace').splitlines()
+    if lines and lines[0].strip() == 'Bad Session':
+        fail("Can't authenticate on the Centreon server (check the autologin token or user/password).")
+
+    # A real export starts with the report type, then the group name on line 2 (csv handles any quoting)
+    first_fields = [(row[0].strip() if row else '') for row in csv.reader(lines[:2], delimiter=';')]
+    if len(first_fields) < 2 or first_fields[0] not in ('Hostgroup', 'ServiceGroup'):
+        fail(f"Centreon didn't send a report CSV for {group} (got: {lines[0][:60] if lines else 'empty answer'!r}).")
+    if first_fields[1] == 'undefined':
+        fail(f"{group} not found on the Centreon server.")
+
+    # Our own mkstemp file, so it can be written directly
+    with open(GlobalVars.csv_download_filepath, 'wb') as csv_file:
+        csv_file.write(csv_download.content)
+
+    if GlobalVars.csv_keep_filepath:
+        keep_csv_copy(GlobalVars.csv_keep_filepath, csv_download.content)
+
 
 
 ########################################
@@ -667,27 +592,33 @@ def get_command_line_args():
     global config, config_file_path
     config = configparser.ConfigParser(allow_no_value=True, interpolation=None)
     config_file_path = args.config_file
-    config.read(config_file_path)
+    if not os.path.isfile(config_file_path):
+        fail(f"Configuration file '{config_file_path}' not found (use -c to choose another one).")
+    try:
+        with open(config_file_path, encoding='utf-8') as config_file:
+            config.read_file(config_file)
+    except (OSError, UnicodeDecodeError, configparser.Error) as e:
+        # Only the error type and line: the parser message can quote a line holding the token
+        line = getattr(e, 'lineno', None)
+        fail(f"Can't read the configuration file '{config_file_path}': {type(e).__name__}"
+             + (f" at line {line}" if line else "") + ".")
 
     # Set some global variables from configuration file to GlobalVars.
     GlobalVars.server_url = get_server_url_from_config()
     GlobalVars.csv_download_filepath = get_csv_download_path_from_config()
 
-    # Get the default values from configuration files and check if is necesary to overight it by command line arguments
-    # Host_Groups IDs
-    default_HGs = get_HG_IDs_from_config()
-    args_HGs = args.HG_ID
-    GlobalVars.hosts_groups = args_HGs if args_HGs else default_HGs
-
-    # Services_Groups IDs
-    default_SGs = get_SG_IDs_from_config()
-    args_SGs = args.SG_ID
-    GlobalVars.services_groups = args_SGs if args_SGs else default_SGs
+    # Group IDs: the command line replaces the matching config option
+    # 0 means none, on the command line as in the config
+    GlobalVars.hosts_groups = [i for i in args.HG_ID if i != 0] if args.HG_ID \
+        else get_group_ids_from_config('hosts_groups', 'Host Group')
+    GlobalVars.services_groups = [i for i in args.SG_ID if i != 0] if args.SG_ID \
+        else get_group_ids_from_config('services_groups', 'Service Group')
+    if not GlobalVars.hosts_groups and not GlobalVars.services_groups:
+        fail("No Host Group or Service Group IDs: set hosts_groups/services_groups in [REPORTS_ID] or use -H/-S.")
 
     # PDF output filename path
-    default_pdf_output_file = get_pdf_output_file_from_config()
-    args_pdf_output_file = args.pdf_output_file
-    GlobalVars.pdf_output_file = args_pdf_output_file if args_pdf_output_file else default_pdf_output_file
+    GlobalVars.pdf_output_file = prepare_pdf_output_file(
+        args.pdf_output_file or get_text('REPORT', 'pdf_output_file', GlobalVars.pdf_output_file))
 
     # Period
     default_period = get_period_from_config()
@@ -695,91 +626,45 @@ def get_command_line_args():
     GlobalVars.period = args_period if args_period else default_period
 
     if GlobalVars.period not in VALID_PERIODS:
-        print(f"ERROR: Invalid period '{GlobalVars.period}'. Valid values: {', '.join(VALID_PERIODS)}",
-              file=sys.stderr)
-        sys.exit(1)
+        fail(f"Invalid period '{GlobalVars.period}'. Valid values: {', '.join(VALID_PERIODS)}")
 
     # Custom period: command line wins over the configuration file
     if GlobalVars.period == "custom":
-        start_text = args.custom_period_start or config.get(
-            'REPORT', 'custom_period_start', fallback=None)
-        end_text = args.custom_period_end or config.get(
-            'REPORT', 'custom_period_end', fallback=None)
+        start_text = args.custom_period_start or get_text('REPORT', 'custom_period_start')
+        end_text = args.custom_period_end or get_text('REPORT', 'custom_period_end')
 
         if not start_text or not end_text:
-            print("ERROR: The 'custom' period needs a start and an end date "
-                  "(custom_period_start/custom_period_end or --custom_period_start/--custom_period_end).",
-                  file=sys.stderr)
-            sys.exit(1)
+            fail("The 'custom' period needs a start and an end date "
+                 "(custom_period_start/custom_period_end or --custom_period_start/--custom_period_end).")
 
         try:
             GlobalVars.custom_period_start = parse(start_text)
             GlobalVars.custom_period_end = parse(end_text)
         except (ValueError, OverflowError):
-            print(f"ERROR: Invalid custom period dates: '{start_text}' / '{end_text}'. Use YYYY-MM-DD.",
-                  file=sys.stderr)
-            sys.exit(1)
+            fail(f"Invalid custom period dates: '{start_text}' / '{end_text}'. Use YYYY-MM-DD.")
 
     # Email configuration
-    try:
-        GlobalVars.send_pdf_by_email = config.getboolean(
-            'SMTP', 'send_pdf_by_email')
+    GlobalVars.send_pdf_by_email = get_bool('SMTP', 'send_pdf_by_email', False)
+    if args.email_to and GlobalVars.send_pdf_by_email is False:
+        print("WARNING: --email_to is ignored because send_pdf_by_email is false in [SMTP].", file=sys.stderr)
+    if GlobalVars.send_pdf_by_email is True:
+        get_smtp_parameters_from_config()
 
-        # Check if send pdf by email are enable configuration file.
-        if GlobalVars.send_pdf_by_email is True:
-            # If enable
-            # Get all SMTP parameters from configuration file.
-            get_smtp_parameters_from_config()
-
-            # PDF output filename path
-            args_email_to = args.email_to
-
-            # Check if the email address to is OK
-            if args_email_to:
-
-                for e in args_email_to:
-                    if check_mail_syntax(e) is False:
-                        print("ERROR: Invalid email To address.")
-                        sys.exit()
-
-            GlobalVars.email_to = args_email_to if args_email_to else GlobalVars.email_to
-
-    # Only config errors here, so exits from the checks above keep their own message
-    except (configparser.Error, ValueError):
-        print("ERROR: Problem with the SMTP configuration", file=sys.stderr)
-        sys.exit(1)
+        if args.email_to:
+            for e in args.email_to:
+                if not check_mail_syntax(e):
+                    fail(f"Invalid --email_to address: '{e}'.")
+            GlobalVars.email_to = args.email_to
 
     # Cover Page Configuration
-    try:
-        GlobalVars.include_cover_page = config.getboolean(
-            'COVER', 'include_cover_page')
-
-        # Check if Cover page is enable or not
-        if GlobalVars.include_cover_page is True:
-            # Get all Cover Page parameters from configuration file.
-            get_cover_parameters_from_config()
-
-    except:
-        pass
+    GlobalVars.include_cover_page = get_bool('COVER', 'include_cover_page', False)
+    if GlobalVars.include_cover_page is True:
+        get_cover_parameters_from_config()
 
     # Sort CSV data by host/service name or by downtime %
-    try:
-        GlobalVars.sort_data_by_name = config.getboolean(
-            'REPORT', 'sort_data_by_name')
-    except:
-        pass
+    GlobalVars.sort_data_by_name = get_bool('REPORT', 'sort_data_by_name', GlobalVars.sort_data_by_name)
 
-    # Get the value of the column size for the host
-    try:
-        GlobalVars.column_size_host = config.getint(
-            'REPORT', 'column_size_host')
-
-    except:
-        pass
-
-    # Get the value of the column size for the service
-    try:
-        GlobalVars.column_size_service = config.getint(
-            'REPORT', 'column_size_service')
-    except:
-        pass
+    # Column sizes: a number, or auto
+    for option in ('column_size_host', 'column_size_service'):
+        value = get_text('REPORT', option, 'auto')
+        setattr(GlobalVars, option, 'auto' if value.lower() == 'auto' else get_int('REPORT', option, 'auto'))
