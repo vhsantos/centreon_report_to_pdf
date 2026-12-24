@@ -13,6 +13,14 @@ The autologin link is the recommended way to log in. A username/password uses th
 
 **centreon_report_to_pdf** is tested on Debian and Ubuntu, but it should work anywhere with [Python](https://www.python.org/) 3.11 or newer. It runs from any machine that can reach the Centreon web interface (it doesn't need to run on the Centreon server).
 
+## With pip
+```
+pip install centreon_report_to_pdf
+centreon_report_to_pdf -c /path/to/config.ini
+```
+`python -m centreon_report_to_pdf` works too. Take [config_example.ini](https://github.com/vhsantos/centreon_report_to_pdf/blob/master/centreon_report_to_pdf/config_example.ini) from the repository as a starting point; a relative `email_body_txt_file` is looked up in the current folder, then next to the config file.
+
+## From the repository
 * Clone this repository:
 ```
 git clone https://github.com/vhsantos/centreon_report_to_pdf.git
@@ -28,7 +36,7 @@ pip install -r requirements.txt
 
 You need a ***'config.ini'*** file first. Copy *"config_example.ini"* from the repository and edit it.
 
-Then run:
+Then run (from the repository folder, or `centreon_report_to_pdf` if installed with pip):
 ```
 python3 centreon_report_to_pdf.py
 ```
@@ -143,3 +151,6 @@ pytest
 The tests use anonymized Centreon CSV exports from `tests/fixtures`, so no Centreon server is needed.
 
 See [CHANGELOG.md](https://github.com/vhsantos/centreon_report_to_pdf/blob/master/CHANGELOG.md) for the changes in each version.
+
+# License
+[MIT](https://github.com/vhsantos/centreon_report_to_pdf/blob/master/LICENSE) © Victor Hugo dos Santos

@@ -15,6 +15,8 @@ setup(
     url='https://github.com/vhsantos/centreon_report_to_pdf',
     download_url='https://github.com/vhsantos/centreon_report_to_pdf/archive/v1.6.0.tar.gz',
     keywords='centreon report pdf email dashboard',
+    license='MIT',
+    license_files=['LICENSE'],
     python_requires='>=3.11',
     classifiers=["Programming Language :: Python :: 3",
                  "Programming Language :: Python :: 3.11",
@@ -31,5 +33,8 @@ setup(
         'python-dateutil>=2.8.2,<5',
         'tzdata',
     ],
+    entry_points={
+        'console_scripts': ['centreon_report_to_pdf = centreon_report_to_pdf.centreon_report_to_pdf:main'],
+    },
     include_package_data=True
 )
