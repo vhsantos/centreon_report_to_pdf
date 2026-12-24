@@ -25,6 +25,8 @@
 - A CSV starting with a UTF-8 byte-order mark is accepted.
 
 ### Added
+- `pip install centreon_report_to_pdf` now gives a working `centreon_report_to_pdf` command (and `python -m centreon_report_to_pdf`). Running from a clone works as before.
+- MIT license.
 - Proxy credentials and port are checked, and special characters in the proxy password are supported.
 - `-H`/`-S` work without group IDs in the configuration file; `0` means none.
 - `--email_to` warns when email is disabled.
