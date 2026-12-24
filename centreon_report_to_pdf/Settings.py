@@ -518,6 +518,9 @@ def download_csv(url_csv):
         fail(f"Centreon answered HTTP {csv_download.status_code} for {group}.")
 
     lines = csv_download.text.splitlines()
+    # pandas ignores a UTF-8 BOM, so the header check must too
+    if lines:
+        lines[0] = lines[0].lstrip('\ufeff')
     if lines and lines[0].strip() == 'Bad Session':
         fail("Can't authenticate on the Centreon server (check the autologin token or user/password).")
 
