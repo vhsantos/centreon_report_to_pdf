@@ -1,17 +1,17 @@
 # Centreon Report to PDF
 
-**centreon_report_to_pdf** is a software to generate PDF files from [centreon](https://www.centreon.com/en/) dashboard Hosts and Services Group.
+**centreon_report_to_pdf** generates PDF reports from the [Centreon](https://www.centreon.com/) dashboard for Host Groups and Service Groups.
 
-Basically, it connect to [centreon](https://www.centreon.com/en/) server using an autologin link or a username/password to download the HostGroup/ServiceGroup CSV file from a specifc period of time. After this, it process the CSV file and generate the PDF with charts, resume and details table. Optional, you can add a Cover Page and sent the PDF Report by email too.
+It connects to the Centreon server with an autologin link or a username/password, downloads the Host Group/Service Group CSV for a period of time, and builds a PDF with charts, a summary and a details table. Optionally, it adds a cover page and sends the PDF by email.
 
 The autologin link is the recommended way to log in. A username/password uses the Centreon login API (Centreon 21.10 and later); for older versions set `allow_legacy_login = true`, which sends the password in the URL.
 
 # Tutorial
-[Eric Coquard](https://www.sugarbug.fr/) wrote a great tutorial (*in French*) showing how to configure and use centreon_report_to_pdf [here](https://www.sugarbug.fr/atelier/techniques/ihmweb/centreon/centreon-report-to-pdf/). Thanks man !!! :-D
+[Eric Coquard](https://www.sugarbug.fr/) wrote a great tutorial (*in French*) about configuring and using centreon_report_to_pdf. Thanks man !!! :-D (The tutorial is no longer online, and it was written for an older version.)
 
 # Installation
 
-**centreon_report_to_pdf** have been test on Debian and Ubuntu (lasted versions), but it should work in any environment with [python](https://www.python.org/) v3.11+ and some dependencies. It runs from any machine that can reach the centreon web interface (it doesn't need to run on the centreon server).
+**centreon_report_to_pdf** is tested on Debian and Ubuntu, but it should work anywhere with [Python](https://www.python.org/) 3.11 or newer. It runs from any machine that can reach the Centreon web interface (it doesn't need to run on the Centreon server).
 
 * Clone this repository:
 ```
@@ -26,35 +26,38 @@ pip install -r requirements.txt
 
 # Usage
 
-You will need a ***'config.ini'*** file before use this software. On the repository exists a *"config_example.ini"* that you can copy/rename to use.
+You need a ***'config.ini'*** file first. Copy *"config_example.ini"* from the repository and edit it.
 
-After edit your 'config.ini' file, you only need to run:
+Then run:
 ```
 python3 centreon_report_to_pdf.py
 ```
 to generate the PDF report.
 
+The script exits with code `0` when the report is built (and sent, if email is enabled) and `1` on any error, with the reason on stderr. Invalid command line options exit with code `2`.
+
 
 # Options
 
-Some options are allowed at the command line to overrirde the default options on configuration file:
+These command line options override the configuration file:
 - -c or --config filename
-    - Allow your specific an alternative config file name. For example: 
+    - Use another configuration file (default: `config.ini`). For example:
     ```
     python3 centreon_report_to_pdf.py -c client1_config.ini
     ```
 - -H or --hostgroup NUMBER
-    - Allow your to specific the hostgroup number. You can repeat this option to group two or more hosts groups on the report, for example: 
+    - The Host Group ID. Repeat it to put two or more Host Groups in the report, for example:
     ```
     python3 centreon_report_to_pdf.py -H 2 -H 12 -H 20
     ```
 - -S or --servicegroup NUMBER
-    - Allow your to specific the servicegroup number. You can repeat this option to group two or more services groups on the report, for example: 
-    ```    
+    - The Service Group ID. Repeat it to put two or more Service Groups in the report, for example:
+    ```
     python3 centreon_report_to_pdf.py -S 1 -S 14 -S 15
     ```
+    `-H` replaces `hosts_groups` and `-S` replaces `services_groups` from the configuration file; `0` means none.
 - -p or --period PERIOD
-    - Allow your to specific the time period to your report. Valid values to periods are:
+    - The time period of the report. Valid values are:
         - yesterday
         - this_week
         - last_week
@@ -64,7 +67,7 @@ Some options are allowed at the command line to overrirde the default options on
         - last_year
         - custom (needs `--custom_period_start` and `--custom_period_end`, or the same keys in the configuration file)
 
-    ```    
+    ```
     python3 centreon_report_to_pdf.py -p this_week
     python3 centreon_report_to_pdf.py -p this_year
     python3 centreon_report_to_pdf.py -p custom --custom_period_start 2026-03-01 --custom_period_end 2026-04-01
@@ -73,15 +76,15 @@ Some options are allowed at the command line to overrirde the default options on
     Use the `YYYY-MM-DD` format for custom dates, other formats can be ambiguous (`03/04/2026`).
 
 - -o or --pdf_output /path/to/report.pdf
-    - Allow your specific the path to pdf report.
-    ```    
+    - The path of the PDF report.
+    ```
     python3 centreon_report_to_pdf.py -H 1 -S 14 -S 15 -o /tmp/my_report.pdf
     ```
-- --email_to 
-     - Allow your to specific a new email address, for example:
-     ```
-     python3 centreon_report_to_pdf.py --email_to user@gmail.com --email_to boss@office365.com --email_to it@mycompany.com
-     ```
+- --email_to
+    - Send the report to these addresses instead of `email_to` (needs `send_pdf_by_email = true`), for example:
+    ```
+    python3 centreon_report_to_pdf.py --email_to user@gmail.com --email_to boss@office365.com --email_to it@mycompany.com
+    ```
 
 # Time zone
 
@@ -91,39 +94,52 @@ Centreon stores the availability data per day, from midnight to midnight in its 
 
 If `Timezone` is not set, UTC is used.
 
+# Connection
+
+- `verify_ssl = True` checks the Centreon server certificate. Only set it to `False` for a self-signed or expired certificate: anyone between you and the server could then read the token or password.
+- To go through a proxy, set `proxy_host` and `proxy_port`, plus `proxy_auth = user:password` if the proxy needs a login.
+
 # Host and Service Group IDs
 
-To obtain the list of Hosts and Services Groups from centreon, you can use the [clapi](https://documentation.centreon.com/docs/centreon/en/lastest/api/clapi/index.html) command line. Some examples:
+To list the Host and Service Groups, use the [CLAPI](https://docs.centreon.com/docs/api/clapi/) command line on the Centreon server:
 
-- To get all the **[Hosts Groups IDs](https://documentation.centreon.com/docs/centreon/en/latest/api/clapi/objects/host_groups.html)**
+- **Host Group IDs**
 ```
 /usr/share/centreon/bin/centreon -u USERNAME -p PASSWORD -o HG -a show
 ```
 
-- To get all the **[Services Groups IDs](https://documentation.centreon.com/docs/centreon/en/latest/api/clapi/objects/service_groups.html)**
+- **Service Group IDs**
 ```
 /usr/share/centreon/bin/centreon -u USERNAME -p PASSWORD -o SG -a show
 ```
 
+# Report layout
+- `sort_data_by_name = True` lists hosts and services by name (the order Centreon sends); `False` puts the lowest availability first.
+- `column_size_host` and `column_size_service` set the width (in mm) of the host and service columns. Use `auto` to size them automatically, or a number for long names without spaces (`-` or `_`).
+
 # Cover Page
-You can add a Cover Page to your reports with a logo/image and some titles/texts. Please, check the configuration file to enable it and see all parameters.
+You can add a cover page with a logo and some titles and texts. Check the `[COVER]` section of the configuration file to enable it and see all parameters.
 
 
-# Sent PDF Report by email
-You can change the configuration file to sent the PDF report by email. Actually, you can:
-- Use a local SMTP server or an external (gmail, office465, etc) with/out authentication.
-- Sent the PDF Report to one or more recipients.
-- Use a text file like email body template.
+# Send the PDF Report by email
+Enable the `[SMTP]` section of the configuration file to send the PDF report by email. You can:
+- Use a local SMTP server or an external one (Gmail, Office 365, etc.), with or without authentication.
+- Send the PDF report to one or more recipients.
+- Use a text file as the email body.
 
 `email_ssl_or_tls` can be `ssl` (TLS from the start, usually port 465), `tls` (STARTTLS is required: the email is not sent if the server doesn't offer it) or `none` (STARTTLS only if offered). The server certificate is checked; set `email_verify_ssl = False` only for self-signed certificates.
 
 
 # Report Example
-[centreon_report.pdf](http://downloads.vhsantos.net/centreon_report.pdf)
+[centreon_report.pdf](https://github.com/vhsantos/centreon_report_to_pdf/blob/master/centreon_report.pdf)
 
 
-#### TODO
- - Add more arguments options
- - Add some PDF report to repository
+# Development
+```
+pip install -r requirements-dev.txt
+ruff check centreon_report_to_pdf tests setup.py
+pytest
+```
+The tests use anonymized Centreon CSV exports from `tests/fixtures`, so no Centreon server is needed.
 
-
+See [CHANGELOG.md](https://github.com/vhsantos/centreon_report_to_pdf/blob/master/CHANGELOG.md) for the changes in each version.
