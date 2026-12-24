@@ -113,8 +113,7 @@ def get_centreon_csv_details_HG():
     # check by blank lines
     try:
         # get the line number where is the first blank line
-        first_row_with_all_NaN = csv_details[csv_details.isnull().all(
-            axis=1) == True].index.tolist()[0]
+        first_row_with_all_NaN = csv_details[csv_details.isnull().all(axis=1)].index.tolist()[0]
         # if exists a blank line, return all values before the blank line.
         csv_details = csv_details[0:first_row_with_all_NaN]
     except IndexError:
@@ -165,8 +164,7 @@ def get_centreon_csv_details_SG():
     # check by blank lines
     try:
         # get the line number where is the first blank line
-        first_row_with_all_NaN = csv_details[csv_details.isnull().all(
-            axis=1) == True].index.tolist()[0]
+        first_row_with_all_NaN = csv_details[csv_details.isnull().all(axis=1)].index.tolist()[0]
         # if exists a blank line, return all values before the blank line.
         csv_details = csv_details[0:first_row_with_all_NaN]
     except IndexError:

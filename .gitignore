@@ -154,3 +154,5 @@ dmypy.json
 
 # Local env (secrets)
 .envrc
+.pytest_cache/
+.ruff_cache/

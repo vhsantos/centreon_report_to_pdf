@@ -1,0 +1,5 @@
+# Oldest versions allowed by requirements.txt, so CI checks the declared minimums really work
+pandas==3.0.0
+reportlab==4.1.0
+requests==2.32.4
+python-dateutil==2.8.2

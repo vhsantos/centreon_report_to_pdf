@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    # setup.py and requirements-dev.txt at the root, requirements.txt in the package folder
+    directories:
+      - "/"
+      - "/centreon_report_to_pdf"
+    # These pins are the declared minimums tested in CI, they change only when the minimums do
+    exclude-paths:
+      - "tests/constraints-min.txt"
+    # Change a range only when a new release falls outside it, so the declared minimums stay put
+    versioning-strategy: increase-if-necessary
+    schedule:
+      interval: weekly
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
