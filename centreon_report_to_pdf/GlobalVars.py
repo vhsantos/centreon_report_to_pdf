@@ -12,7 +12,8 @@ custom_period_start = None
 custom_period_end = None
 requested_period = None
 pdf_output_file = 'centreon_report.pdf'
-csv_download_filepath = '/tmp/centreon.csv'
+csv_download_filepath = None
+csv_keep_filepath = None
 sort_data_by_name = True
 column_size_host = 'auto'
 column_size_service = 'auto'
@@ -33,6 +34,7 @@ email_port = 25
 email_authentication = False
 email_username = None
 email_password = None
+email_verify_ssl = True
 
 # [COVER]
 include_cover_page = False

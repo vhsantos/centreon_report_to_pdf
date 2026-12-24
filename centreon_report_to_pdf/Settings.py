@@ -1,17 +1,32 @@
 import argparse
+import atexit
 import configparser
 import datetime
 import os
 import re
 import requests
+import signal
 import sys
+import tempfile
 from datetime import datetime as dt
 from dateutil.parser import parse
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import GlobalVars
 
 VALID_PERIODS = ['yesterday', 'this_week', 'last_week', 'this_month',
                  'last_month', 'this_year', 'last_year', 'custom']
+
+# Seconds to wait for the Centreon server
+REQUEST_TIMEOUT = 60
+
+# Reused for every CSV so we only log in once
+centreon_session = None
+
+# Temporary files to remove at exit or on SIGTERM
+temp_files = set()
+
+config_file_path = 'config.ini'
 
 
 ########################################
@@ -129,21 +144,22 @@ def get_smtp_parameters_from_config():
     except:
         pass
 
-    try:
-        GlobalVars.email_body_txt_file = config.get(
-            'SMTP', 'email_body_txt_file')
-    except:
-        pass
+    GlobalVars.email_body_txt_file = find_email_body_file(
+        config.get('SMTP', 'email_body_txt_file', fallback='') or GlobalVars.email_body_txt_file)
+
+    GlobalVars.email_verify_ssl = config.getboolean('SMTP', 'email_verify_ssl', fallback=True)
 
     try:
         GlobalVars.email_server = config.get('SMTP', 'email_server')
     except:
         pass
 
-    try:
-        GlobalVars.email_ssl_or_tls = config.get('SMTP', 'email_ssl_or_tls')
-    except:
-        pass
+    # Typos or an empty value must not silently turn encryption off
+    mode = (config.get('SMTP', 'email_ssl_or_tls', fallback=GlobalVars.email_ssl_or_tls) or '').strip().lower()
+    if mode not in ('ssl', 'tls', 'none'):
+        print(f"ERROR: Invalid email_ssl_or_tls '{mode}' in [SMTP]. Use ssl, tls or none.", file=sys.stderr)
+        sys.exit(1)
+    GlobalVars.email_ssl_or_tls = mode
 
     try:
         GlobalVars.email_port = config.getint('SMTP', 'email_port')
@@ -289,17 +305,52 @@ def check_mail_syntax(email):
 
 ########################################
 ########################################
-# Get the csv_download_path from configuration file.
-def get_csv_download_path_from_config():
-    """Get the csv_download_path from configuration file."""
-    # Try to get the csv path from configuration file
-    try:
-        csv_path = config.get('REPORT', 'csv_download_path')
-    # If not, use a default
-    except:
-        csv_path = '/tmp/centreon.csv'
-        pass
+# Find the email body file: as given, next to the config file, or next to this script.
+def find_email_body_file(body_file):
+    """Return the path of the email body file, or exit if it doesn't exist."""
+    candidates = [body_file]
+    if not os.path.isabs(body_file):
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(config_file_path)), body_file))
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), body_file))
 
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+
+    print(f"ERROR: Email body file '{body_file}' not found (email_body_txt_file in [SMTP]).", file=sys.stderr)
+    sys.exit(1)
+
+
+########################################
+########################################
+# Get the csv_download_filepath from configuration file.
+def remove_temp_files():
+    """Remove the temporary CSV files that are still on disk."""
+    for path in list(temp_files):
+        if os.path.exists(path):
+            os.remove(path)
+        temp_files.discard(path)
+
+
+# atexit doesn't run on SIGTERM: clean up, then die from the signal so no except can swallow it
+def on_sigterm(signum, frame):
+    remove_temp_files()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+def get_csv_download_path_from_config():
+    """Return a private temporary CSV file to process; a configured path only gets a copy."""
+    atexit.register(remove_temp_files)
+    signal.signal(signal.SIGTERM, on_sigterm)
+
+    # Overlapping runs could replace a shared file before it's read, so it's never the one processed
+    GlobalVars.csv_keep_filepath = config.get('REPORT', 'csv_download_filepath', fallback='') or None
+
+    # A fixed name in /tmp could be read or replaced by other users
+    fd, csv_path = tempfile.mkstemp(prefix='centreon_', suffix='.csv')
+    os.close(fd)
+    temp_files.add(csv_path)
     return csv_path
 
 
@@ -441,46 +492,61 @@ def prepare_csv_url():
 
 ########################################
 ########################################
-# Generate the URL to login based on the configuration file
-def prepare_login_url():
-    """Generate the URL to login based on the configuration file"""
+# Log in to Centreon with the autologin URL, or with user and password.
+def login_to_centreon(session):
+    """Log in to Centreon so the session gets its cookie."""
+    autologin_url = config.get('CENTREON_SERVER', 'AutoLogin_URL', fallback='')
+    if autologin_url:
+        session.get(autologin_url, timeout=REQUEST_TIMEOUT).raise_for_status()
+        return
 
-    # Example URL Login with autologin
-    # 'https://SERVER_NAME/centreon/main.php?o=c&autologin=1&useralias=USERNAME&token=TOKEN'
-    # Example URL Login with username and password
-    # 'https://SERVER_NAME/centreon/index.php?useralias=USERNAME&password=PASSWORD&submitLogin=Connect'
+    server = (config.get('CENTREON_SERVER', 'Server_URL', fallback='') or '').rstrip('/')
+    user = config.get('CENTREON_SERVER', 'User', fallback='')
+    passwd = config.get('CENTREON_SERVER', 'Password', fallback='')
+    if not (server and user and passwd):
+        print("ERROR: Set 'autologin_url', or 'server_url', 'user' and 'password' in [CENTREON_SERVER].",
+              file=sys.stderr)
+        sys.exit(1)
 
-    # Check if AutoLogin exist
+    # Same login call as the Centreon web page (21.10 and later)
+    response = session.post(server + '/authentication/providers/configurations/local',
+                            json={'login': user, 'password': passwd}, timeout=REQUEST_TIMEOUT)
+
     try:
-        login_url = config.get('CENTREON_SERVER', 'AutoLogin_URL')
-        return login_url
-    except:
-        pass
+        payload = response.json()
+    except ValueError:
+        payload = None
 
-    # If Autologin dont exist, try to get the username and password
-    try:
-        server = config.get('CENTREON_SERVER', 'Server_URL')
-        user = config.get('CENTREON_SERVER', 'User')
-        passwd = config.get('CENTREON_SERVER', 'Password')
+    # A successful login answers JSON with redirect_uri; a 200 HTML page is not a login
+    if response.status_code == 200 and isinstance(payload, dict) and 'redirect_uri' in payload:
+        return
 
-        login_url = (server + '/index.php?useralias=' + user +
-                     '&password=' + passwd + '&submitLogin=Connect')
-        return login_url
-
-    # If none is avaliable, exit
-    except:
-        print("Can't found AutoLogin or Username and Password in the configuration file.")
-        sys.exit()
+    # Only a missing API (404, or the 200 HTML fallback page) means an old Centreon;
+    # other errors stop here so the password is not resent in a URL
+    if response.status_code == 404 or (response.status_code == 200 and payload is None):
+        # The old GET login puts the password in the URL (and in access logs), so it's opt-in
+        if not config.getboolean('CENTREON_SERVER', 'allow_legacy_login', fallback=False):
+            print("ERROR: The Centreon login API was not found. Use 'autologin_url', or set "
+                  "'allow_legacy_login = true' for Centreon older than 21.10 (sends the password in the URL).",
+                  file=sys.stderr)
+            sys.exit(1)
+        session.get(server + '/index.php', timeout=REQUEST_TIMEOUT,
+                    params={'useralias': user, 'password': passwd, 'submitLogin': 'Connect'}).raise_for_status()
+    else:
+        print(f"ERROR: Centreon login failed for user '{user}' (HTTP {response.status_code}).", file=sys.stderr)
+        sys.exit(1)
 
 
 ########################################
 ########################################
-def download_csv(url_csv):
-    # GET the URL to login
-    LOGIN_URL = prepare_login_url()
+# Create the Centreon session on first use and log in.
+def get_centreon_session():
+    """Return a logged-in session, creating it on the first call."""
+    global centreon_session
+    if centreon_session is not None:
+        return centreon_session
 
-    # Create a session
-    centreon_session = requests.session()
+    session = requests.Session()
 
     # Check for proxy settings on the configuration file (optional)
     try:
@@ -495,36 +561,81 @@ def download_csv(url_csv):
                 "http": "http://{}@{}:{}/".format(proxy_auth, proxy_host, proxy_port)
             }
             # Update session with proxy parameters
-            centreon_session.proxies.update(proxies)
+            session.proxies.update(proxies)
     except:
         pass
 
     # Check if user have been disabled the SSL verification. Bad idea, but necesary to work with autosign/expired certificates
-    verify_ssl = config.getboolean(
-        'CENTREON_SERVER', 'verify_ssl', fallback=True)
-    centreon_session.verify = verify_ssl
+    session.verify = config.getboolean('CENTREON_SERVER', 'verify_ssl', fallback=True)
 
-    # Login and get the session/cookies.
-    centreon_session.get(LOGIN_URL)
+    login_to_centreon(session)
+    centreon_session = session
+    return centreon_session
 
-    # Download CSV file
-    csv_download = centreon_session.get(url_csv)
+
+########################################
+########################################
+def download_csv(url_csv):
+    global centreon_session
+    # Only a session reused from an earlier download can have expired
+    had_session = centreon_session is not None
+    for attempt in (1, 2):
+        try:
+            csv_download = get_centreon_session().get(url_csv, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as e:
+            # The exception text holds the full URL, which can carry the token or password
+            detail = f"HTTP {e.response.status_code}" if e.response is not None else type(e).__name__
+            # hostname, not netloc: netloc keeps any user:password@ from the URL
+            print(f"ERROR: Request to the Centreon server {urlparse(url_csv).hostname} failed: {detail}",
+                  file=sys.stderr)
+            sys.exit(1)
+
+        # The reused session may have expired: log in again once
+        if attempt == 1 and had_session and 'Bad Session' in csv_download.text:
+            centreon_session = None
+            continue
+        break
 
     # Check if download was OK (200)
     if 'undefined' in (csv_download.text):
-        print('ERROR: Host Group o Service Group ID not found on Centreon server.')
-        sys.exit()
+        print('ERROR: Host Group o Service Group ID not found on Centreon server.', file=sys.stderr)
+        sys.exit(1)
     elif csv_download.status_code == 200 and 'Bad Session' not in (csv_download.text):
-        # Get the CSV file path
-        csv_path = GlobalVars.csv_download_filepath
-
-        # Write CSV to file
-        with open(csv_path, 'wb') as csv_file:
+        # Our own mkstemp file, so it can be written directly
+        with open(GlobalVars.csv_download_filepath, 'wb') as csv_file:
             csv_file.write(csv_download.content)
 
+        if GlobalVars.csv_keep_filepath:
+            keep_csv_copy(GlobalVars.csv_keep_filepath, csv_download.content)
+
     else:
-        print("Can't authenticate on centreon server.")
-        sys.exit()
+        print("ERROR: Can't authenticate on centreon server.", file=sys.stderr)
+        sys.exit(1)
+
+
+########################################
+########################################
+# Save a copy of the CSV at the configured path.
+def keep_csv_copy(csv_path, content):
+    """Write content to csv_path through a private file renamed into place."""
+    # A symlink, hard link or FIFO planted at the path (e.g. in /tmp) is replaced, never followed or truncated
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(csv_path)), suffix='.csv')
+        temp_files.add(tmp_path)
+        with os.fdopen(fd, 'wb') as csv_file:
+            csv_file.write(content)
+        os.replace(tmp_path, csv_path)
+        temp_files.discard(tmp_path)
+        tmp_path = None
+    except OSError as e:
+        print(f"ERROR: Can't write the CSV file {csv_path}: {e}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+            temp_files.discard(tmp_path)
+
 
 # Create a list of arguments to command line.
 
@@ -553,13 +664,14 @@ def get_command_line_args():
 
     # Change the configuration file by default if it was set on command line.
     # Default is: config.ini
-    global config
+    global config, config_file_path
     config = configparser.ConfigParser(allow_no_value=True, interpolation=None)
-    final_config_file = args.config_file
-    config.read(final_config_file)
+    config_file_path = args.config_file
+    config.read(config_file_path)
 
     # Set some global variables from configuration file to GlobalVars.
     GlobalVars.server_url = get_server_url_from_config()
+    GlobalVars.csv_download_filepath = get_csv_download_path_from_config()
 
     # Get the default values from configuration files and check if is necesary to overight it by command line arguments
     # Host_Groups IDs
@@ -632,9 +744,10 @@ def get_command_line_args():
 
             GlobalVars.email_to = args_email_to if args_email_to else GlobalVars.email_to
 
-    except:
-        print("ERROR: Problem with the SMTP configuration")
-        sys.exit()
+    # Only config errors here, so exits from the checks above keep their own message
+    except (configparser.Error, ValueError):
+        print("ERROR: Problem with the SMTP configuration", file=sys.stderr)
+        sys.exit(1)
 
     # Cover Page Configuration
     try:
