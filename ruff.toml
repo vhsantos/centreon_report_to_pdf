@@ -1,0 +1,6 @@
+# Lint rules checked in CI. Star-import warnings stay off until the refactor removes the star imports.
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["F403", "F405"]
