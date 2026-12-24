@@ -5,6 +5,9 @@ updates:
     directories:
       - "/"
       - "/centreon_report_to_pdf"
+    # These pins are the declared minimums tested in CI, they change only when the minimums do
+    exclude-paths:
+      - "tests/constraints-min.txt"
     schedule:
       interval: weekly
     groups:
